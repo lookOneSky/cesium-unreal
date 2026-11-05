@@ -110,7 +110,7 @@ ACesium3DTileset::ACesium3DTileset()
       _beforeMoviePreloadAncestors(PreloadAncestors),
       _beforeMoviePreloadSiblings(PreloadSiblings),
       _beforeMovieLoadingDescendantLimit(LoadingDescendantLimit),
-      _beforeMovieUseLodTransitions(true),
+      _beforeMovieUseLodTransitions(UseLodTransitions),
 
       _scaleUsingDPI(false),
       _tilesToHideNextFrame(),
