@@ -45,7 +45,7 @@ public:
 
   // 保持的游戏帧率
   UPROPERTY(Config, EditAnywhere, Category = "Das3DTilesSetting")
-  int Keep3DTilesGameFPS = 60;
+  float Keep3DTilesGameFPS = 0.001f;
 
   // 是否显示配置UI
   UPROPERTY(Config, EditAnywhere, Category = "Das3DTilesSetting")
