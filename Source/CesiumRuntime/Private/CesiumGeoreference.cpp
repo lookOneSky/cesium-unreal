@@ -15,6 +15,9 @@
 #include "CesiumSunSky.h"
 #include "CesiumTransforms.h"
 #include "CesiumUtility/Math.h"
+#pragma region das
+#include "CesiumWgs84Ellipsoid.h"
+#pragma endregion
 #include "Engine/LevelStreaming.h"
 #include "Engine/World.h"
 #include "Engine/WorldComposition.h"

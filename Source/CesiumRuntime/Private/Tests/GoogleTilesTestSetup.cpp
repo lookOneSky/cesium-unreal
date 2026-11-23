@@ -10,13 +10,17 @@
 
 namespace Cesium {
 
-inline void GoogleTilesTestSetup::setupRefreshTilesets(
+#pragma region das
+void GoogleTilesTestSetup::setupRefreshTilesets(
+#pragma endregion
     SceneGenerationContext& context,
     TestPass::TestingParameter parameter) {
   context.refreshTilesets();
 }
 
-inline void GoogleTilesTestSetup::setupClearCache(
+#pragma region das
+void GoogleTilesTestSetup::setupClearCache(
+#pragma endregion
     SceneGenerationContext& context,
     TestPass::TestingParameter parameter) {
   std::shared_ptr<CesiumAsync::ICacheDatabase> pCacheDatabase =
@@ -24,7 +28,9 @@ inline void GoogleTilesTestSetup::setupClearCache(
   pCacheDatabase->clearAll();
 }
 
-inline void GoogleTilesTestSetup::setupForLocation(
+#pragma region das
+void GoogleTilesTestSetup::setupForLocation(
+#pragma endregion
     SceneGenerationContext& context,
     const FVector& location,
     const FRotator& rotation,
@@ -39,7 +45,9 @@ inline void GoogleTilesTestSetup::setupForLocation(
   context.tilesets.push_back(tileset);
 }
 
-inline void
+#pragma region das
+void
+#pragma endregion
 GoogleTilesTestSetup::setupForPompidou(SceneGenerationContext& context) {
   setupForLocation(
       context,
@@ -51,7 +59,9 @@ GoogleTilesTestSetup::setupForPompidou(SceneGenerationContext& context) {
   context.sunSky->UpdateSun();
 }
 
-inline void
+#pragma region das
+void
+#pragma endregion
 GoogleTilesTestSetup::setupForChrysler(SceneGenerationContext& context) {
   setupForLocation(
       context,
@@ -63,7 +73,9 @@ GoogleTilesTestSetup::setupForChrysler(SceneGenerationContext& context) {
   context.sunSky->UpdateSun();
 }
 
-inline void
+#pragma region das
+void
+#pragma endregion
 GoogleTilesTestSetup::setupForGuggenheim(SceneGenerationContext& context) {
   setupForLocation(
       context,
@@ -75,7 +87,9 @@ GoogleTilesTestSetup::setupForGuggenheim(SceneGenerationContext& context) {
   context.sunSky->UpdateSun();
 }
 
-inline void
+#pragma region das
+void
+#pragma endregion
 GoogleTilesTestSetup::setupForDeathValley(SceneGenerationContext& context) {
   setupForLocation(
       context,
@@ -87,7 +101,9 @@ GoogleTilesTestSetup::setupForDeathValley(SceneGenerationContext& context) {
   context.sunSky->UpdateSun();
 }
 
-inline void
+#pragma region das
+void
+#pragma endregion
 GoogleTilesTestSetup::setupForTokyo(SceneGenerationContext& context) {
   setupForLocation(
       context,
@@ -99,7 +115,9 @@ GoogleTilesTestSetup::setupForTokyo(SceneGenerationContext& context) {
   context.sunSky->UpdateSun();
 }
 
-inline void
+#pragma region das
+void
+#pragma endregion
 GoogleTilesTestSetup::setupForGoogleplex(SceneGenerationContext& context) {
   setupForLocation(
       context,

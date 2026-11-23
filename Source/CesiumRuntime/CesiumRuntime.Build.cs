@@ -23,6 +23,13 @@ public class CesiumRuntime : ModuleRules
             }
         );
 
+#region das
+#if UE_5_8_OR_LATER
+        PrivateIncludePaths.Add(Path.Combine(GetModuleDirectory("Renderer"), "Internal"));
+        PrivateDependencyModuleNames.Add("ChaosCore");
+#endif
+#endregion
+
         string platform;
         string libSearchPattern;
         if (Target.Platform == UnrealTargetPlatform.Win64)

@@ -4,6 +4,10 @@
 
 #include "CoreMinimal.h"
 #include <Cesium3DTilesSelection/BoundingVolume.h>
+#pragma region das
+#include <CesiumGltf/AccessorView.h>
+#include <CesiumGltf/Model.h>
+#pragma endregion
 #include <glm/mat4x4.hpp>
 #include <optional>
 #include <unordered_map>
