@@ -1,3 +1,4 @@
 [submodule "extern"]
 	path = extern
 	url = https://github.com/lookOneSky/cesium-unreal-extern.git
+	branch = das/tileset-scheduling-3307d2b
