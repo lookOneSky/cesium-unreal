@@ -2,13 +2,15 @@
 
 #include "CesiumPointAttenuationVertexFactory.h"
 
+#pragma region das
+#include "CesiumCommon.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "MaterialDomain.h"
 #include "MeshBatch.h"
 #include "MeshDrawShaderBindings.h"
 #include "MeshMaterialShader.h"
 #include "RenderCommandFence.h"
-#include "Runtime/Launch/Resources/Version.h"
+#pragma endregion
 
 void FCesiumPointAttenuationIndexBuffer::InitRHI(
     FRHICommandListBase& RHICmdList) {
@@ -19,16 +21,27 @@ void FCesiumPointAttenuationIndexBuffer::InitRHI(
   // This must be called from Rendering thread
   check(IsInRenderingThread());
 
-  FRHIResourceCreateInfo CreateInfo(TEXT("FCesiumPointAttenuationIndexBuffer"));
+#pragma region das
   const uint32 NumIndices = NumPoints * 6;
   const uint32 Size = NumIndices * sizeof(uint32);
 
+#if ENGINE_VERSION_5_8_OR_HIGHER
+  IndexBufferRHI = RHICmdList.CreateBuffer(
+      FRHIBufferCreateDesc::CreateIndex<uint32>(
+          TEXT("FCesiumPointAttenuationIndexBuffer"),
+          NumIndices)
+          .AddUsage(BUF_Static)
+          .SetInitialState(ERHIAccess::VertexOrIndexBuffer));
+#else
+  FRHIResourceCreateInfo CreateInfo(TEXT("FCesiumPointAttenuationIndexBuffer"));
   IndexBufferRHI = RHICmdList.CreateBuffer(
       Size,
       BUF_Static | BUF_IndexBuffer,
       sizeof(uint32),
       ERHIAccess::VertexOrIndexBuffer,
       CreateInfo);
+#endif
+#pragma endregion
 
   uint32* Data =
       (uint32*)RHICmdList.LockBuffer(IndexBufferRHI, 0, Size, RLM_WriteOnly);
@@ -125,6 +138,15 @@ public:
 
 void FCesiumPointAttenuationDummyVertexBuffer::InitRHI(
     FRHICommandListBase& RHICmdList) {
+#pragma region das
+#if ENGINE_VERSION_5_8_OR_HIGHER
+  VertexBufferRHI = RHICmdList.CreateBuffer(
+      FRHIBufferCreateDesc::CreateVertex<FVector3f>(
+          TEXT("FCesiumPointAttenuationDummyVertexBuffer"),
+          4)
+          .AddUsage(BUF_Static)
+          .SetInitialState(ERHIAccess::VertexOrIndexBuffer));
+#else
   FRHIResourceCreateInfo CreateInfo(
       TEXT("FCesiumPointAttenuationDummyVertexBuffer"));
   VertexBufferRHI = RHICmdList.CreateBuffer(
@@ -133,6 +155,8 @@ void FCesiumPointAttenuationDummyVertexBuffer::InitRHI(
       0,
       ERHIAccess::VertexOrIndexBuffer,
       CreateInfo);
+#endif
+#pragma endregion
   FVector3f* DummyContents = (FVector3f*)RHICmdList.LockBuffer(
       VertexBufferRHI,
       0,

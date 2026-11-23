@@ -949,12 +949,13 @@ void ACesium3DTileset::LoadTileset() {
 
   AWorldSettings* pWorldSettings = pWorld->GetWorldSettings();
   if (pWorldSettings && pWorldSettings->bEnableWorldBoundsChecks) {
+#pragma region das
     UE_LOG(
         LogCesium,
         Warning,
         TEXT(
-            "\"Enable World Bounds Checks\" in the world settings is currently enabled. Please consider disabling it to avoid potential issues."),
-        *this->Url);
+            "\"Enable World Bounds Checks\" in the world settings is currently enabled. Please consider disabling it to avoid potential issues."));
+#pragma endregion
   }
 
   // Make sure we have a valid Cesium ion server if we need one.
@@ -1186,11 +1187,13 @@ void ACesium3DTileset::LoadTileset() {
         *this->Url);
     break;
   case ETilesetSource::FromCesiumIon:
+#pragma region das
     UE_LOG(
         LogCesium,
         Log,
-        TEXT("Loading tileset for asset ID %d done"),
+        TEXT("Loading tileset for asset ID %lld done"),
         this->IonAssetID);
+#pragma endregion
     break;
   }
 
@@ -1227,11 +1230,13 @@ void ACesium3DTileset::DestroyTileset() {
         *this->Url);
     break;
   case ETilesetSource::FromCesiumIon:
+#pragma region das
     UE_LOG(
         LogCesium,
         Verbose,
-        TEXT("Destroying tileset for asset ID %d"),
+        TEXT("Destroying tileset for asset ID %lld"),
         this->IonAssetID);
+#pragma endregion
     break;
   }
 
@@ -1285,11 +1290,13 @@ void ACesium3DTileset::DestroyTileset() {
         *this->Url);
     break;
   case ETilesetSource::FromCesiumIon:
+#pragma region das
     UE_LOG(
         LogCesium,
         Verbose,
-        TEXT("Destroying tileset for asset ID %d done"),
+        TEXT("Destroying tileset for asset ID %lld done"),
         this->IonAssetID);
+#pragma endregion
     break;
   }
 }
@@ -1889,15 +1896,17 @@ void ACesium3DTileset::updateLastViewUpdateResultState(
     this->_lastMaxDepthVisited = result.maxDepthVisited;
 
     if (this->LogSelectionStats) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Display,
           TEXT(
-              "%s: %d ms, Unreal Frame #%d, Tileset Frame: #%d, Visited %d, Culled Visited %d, Rendered %d, Culled %d, Occluded %d, Waiting For Occlusion Results %d, Max Depth Visited: %d, Loading-Worker %d, Loading-Main %d, Loaded tiles %g%%"),
+              "%s: %lld ms, Unreal Frame #%llu, Tileset Frame: #%d, Visited %u, Culled Visited %u, Rendered %zu, Culled %u, Occluded %u, Waiting For Occlusion Results %u, Max Depth Visited: %u, Loading-Worker %d, Loading-Main %d, Loaded tiles %g%%"),
           *this->GetName(),
-          (std::chrono::high_resolution_clock::now() - this->_startTime)
+          static_cast<int64>(
+              (std::chrono::high_resolution_clock::now() - this->_startTime)
                   .count() /
-              1000000,
+              1000000),
           GFrameCounter,
           result.frameNumber,
           result.tilesVisited,
@@ -1910,19 +1919,22 @@ void ACesium3DTileset::updateLastViewUpdateResultState(
           result.workerThreadTileLoadQueueLength,
           result.mainThreadTileLoadQueueLength,
           this->LoadProgress);
+#pragma endregion
     }
 
     if (this->LogSharedAssetStats && this->_pTileset) {
       const Cesium3DTilesSelection::TilesetSharedAssetSystem::ImageDepot&
           imageDepot = *this->_pTileset->getSharedAssetSystem().pImage;
+#pragma region das
       UE_LOG(
           LogCesium,
           Display,
           TEXT(
-              "Images shared asset depot: %d distinct assets, %d inactive assets pending deletion (%d bytes)"),
+              "Images shared asset depot: %zu distinct assets, %zu inactive assets pending deletion (%lld bytes)"),
           imageDepot.getAssetCount(),
           imageDepot.getInactiveAssetCount(),
-          imageDepot.getInactiveAssetTotalSizeBytes());
+          static_cast<int64>(imageDepot.getInactiveAssetTotalSizeBytes()));
+#pragma endregion
     }
   }
 }
@@ -2557,7 +2569,7 @@ void ACesium3DTileset::CreateTileset(Cesium3DTilesSelection::TilesetExternals& e
     UE_LOG(
         LogCesium,
         Log,
-        TEXT("Loading tileset for asset ID %d"),
+        TEXT("Loading tileset for asset ID %lld"),
         this->IonAssetID);
     FString token = this->IonAccessToken.IsEmpty()
                         ? this->CesiumIonServer->DefaultIonAccessToken

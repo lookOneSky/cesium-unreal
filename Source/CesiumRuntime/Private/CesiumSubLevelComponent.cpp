@@ -3,6 +3,9 @@
 #include "CesiumSubLevelComponent.h"
 #include "Cesium3DTileset.h"
 #include "CesiumActors.h"
+#pragma region das
+#include "CesiumCommon.h"
+#pragma endregion
 #include "CesiumGeoreference.h"
 #include "CesiumGeospatial/LocalHorizontalCoordinateSystem.h"
 #include "CesiumRuntime.h"
@@ -483,8 +486,9 @@ void UCesiumSubLevelComponent::OnRegister() {
   }
 
 #if WITH_EDITOR
+#pragma region das
   if (pOwner->GetIsSpatiallyLoaded() ||
-      pOwner->DesiredRuntimeBehavior !=
+      pOwner->GetDesiredRuntimeBehavior() !=
           ELevelInstanceRuntimeBehavior::LevelStreaming) {
     pOwner->Modify();
 
@@ -498,8 +502,13 @@ void UCesiumSubLevelComponent::OnRegister() {
     // (Partitioned), will dump the actors in the sub-level into the main
     // level, which will prevent us from being to turn the sub-level on and
     // off at runtime.
+#if ENGINE_VERSION_5_7_OR_HIGHER
+    pOwner->SetDesiredRuntimeBehavior(
+        ELevelInstanceRuntimeBehavior::LevelStreaming);
+#else
     pOwner->DesiredRuntimeBehavior =
         ELevelInstanceRuntimeBehavior::LevelStreaming;
+#endif
 
     UE_LOG(
         LogCesium,
@@ -511,6 +520,7 @@ void UCesiumSubLevelComponent::OnRegister() {
             "for these changes to take effect."),
         *pOwner->GetName());
   }
+#pragma endregion
 #endif
 
   this->ResolveGeoreference();

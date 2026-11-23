@@ -437,12 +437,14 @@ static TUniquePtr<CesiumTextureUtility::LoadedTextureResult> loadTexture(
   if (!gltfTextureInfo || gltfTextureInfo.value().index < 0 ||
       gltfTextureInfo.value().index >= model.textures.size()) {
     if (gltfTextureInfo && gltfTextureInfo.value().index >= 0) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Warning,
-          TEXT("Texture index must be less than %d, but is %d"),
+          TEXT("Texture index must be less than %zu, but is %d"),
           model.textures.size(),
           gltfTextureInfo.value().index);
+#pragma endregion
     }
     return nullptr;
   }
@@ -2059,12 +2061,14 @@ static void loadInstancingData(
     if (count == 0) {
       count = rotations->count;
     } else if (count != rotations->count) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Warning,
-          TEXT("instance rotation count %d not consistent with %d"),
-          rotations->count,
-          count);
+          TEXT("instance rotation count %lld not consistent with %lld"),
+          static_cast<int64>(rotations->count),
+          static_cast<int64>(count));
+#pragma endregion
       return;
     }
   }
@@ -2072,12 +2076,14 @@ static void loadInstancingData(
     if (count == 0) {
       count = scales->count;
     } else if (count != scales->count) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Warning,
-          TEXT("instance scale count %d not consistent with %d"),
-          scales->count,
-          count);
+          TEXT("instance scale count %lld not consistent with %lld"),
+          static_cast<int64>(scales->count),
+          static_cast<int64>(count));
+#pragma endregion
       return;
     }
   }
@@ -2321,11 +2327,13 @@ void applyGltfUpAxisTransform(
   } else if (gltfUpAxisValue == static_cast<int>(CesiumGeometry::Axis::Z)) {
     // No transform required
   } else {
+#pragma region das
     UE_LOG(
         LogCesium,
         Warning,
-        TEXT("Ignoring unknown gltfUpAxis value: {}"),
+        TEXT("Ignoring unknown gltfUpAxis value: %d"),
         gltfUpAxisValue);
+#pragma endregion
   }
 }
 

@@ -192,7 +192,8 @@ void CopyMip(
   }
 }
 
-FTexture2DRHIRef createAsyncTextureAndWait(
+#pragma region das
+FTextureRHIRef createAsyncTextureAndWait(
     uint32 SizeX,
     uint32 SizeY,
     uint8 Format,
@@ -208,7 +209,7 @@ FTexture2DRHIRef createAsyncTextureAndWait(
 #if ENGINE_VERSION_5_4_OR_HIGHER
   FGraphEventRef CompletionEvent;
 
-  FTexture2DRHIRef result = RHIAsyncCreateTexture2D(
+  FTextureRHIRef result = RHIAsyncCreateTexture2D(
       SizeX,
       SizeY,
       Format,
@@ -228,7 +229,7 @@ FTexture2DRHIRef createAsyncTextureAndWait(
 #else
   FGraphEventRef CompletionEvent;
 
-  FTexture2DRHIRef result = RHIAsyncCreateTexture2D(
+  FTextureRHIRef result = RHIAsyncCreateTexture2D(
       SizeX,
       SizeY,
       Format,
@@ -245,6 +246,7 @@ FTexture2DRHIRef createAsyncTextureAndWait(
   return result;
 #endif
 }
+#pragma endregion
 
 /**
  * @brief Create an RHI texture on this thread. This requires
@@ -255,7 +257,8 @@ FTexture2DRHIRef createAsyncTextureAndWait(
  * @param Whether to use a sRGB color-space.
  * @return The RHI texture reference.
  */
-FTexture2DRHIRef CreateRHITexture2D_Async(
+#pragma region das
+FTextureRHIRef CreateRHITexture2D_Async(
     const CesiumGltf::ImageAsset& image,
     EPixelFormat format,
     bool sRGB) {
@@ -306,6 +309,7 @@ FTexture2DRHIRef CreateRHITexture2D_Async(
         1);
   }
 }
+#pragma endregion
 
 } // namespace
 
@@ -343,12 +347,14 @@ void FCesiumTextureResourceDeleter::operator()(FCesiumTextureResource* p) {
           imageCesium,
           overridePixelFormat);
   if (!maybePixelFormat) {
+#pragma region das
     UE_LOG(
         LogCesium,
         Warning,
         TEXT(
             "Image cannot be created because it has an unsupported compressed pixel format (%d)."),
-        imageCesium.compressedPixelFormat);
+        static_cast<int32>(imageCesium.compressedPixelFormat));
+#pragma endregion
     return nullptr;
   }
 
@@ -364,8 +370,10 @@ void FCesiumTextureResourceDeleter::operator()(FCesiumTextureResource* p) {
     // thread.
     TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::CreateRHITexture2D)
 
-    FTexture2DRHIRef textureReference =
+#pragma region das
+    FTextureRHIRef textureReference =
         CreateRHITexture2D_Async(imageCesium, *maybePixelFormat, sRGB);
+#pragma endregion
     // textureReference->SetName(
     //     FName(UTF8_TO_TCHAR(imageCesium.getUniqueAssetId().c_str())));
     auto pResult =
@@ -522,8 +530,21 @@ void FCesiumTextureResource::InitRHI(FRHICommandListBase& RHICmdList) {
       textureFlags |= TexCreate_SRGB;
     }
 
+#pragma region das
+#if ENGINE_VERSION_5_8_OR_HIGHER
+    FRHITextureCreateDesc createInfo =
+        FRHITextureCreateDesc::Create2D(TEXT(""))
+            .SetFormat(this->_format)
+            .SetNumMips(uint8(this->GetCurrentMipCount()))
+            .SetNumSamples(1)
+            .SetFlags(textureFlags)
+            .SetClearValue(FClearValueBinding::Transparent)
+            .SetExtData(this->_platformExtData);
+#else
     const FRHIResourceCreateInfo createInfo(this->_platformExtData);
     uint32 alignment;
+#endif
+#pragma endregion
 
     if (this->_depth > 1) {
       uint32 MipExtentX, MipExtentY, MipExtentZ;
@@ -537,6 +558,13 @@ void FCesiumTextureResource::InitRHI(FRHICommandListBase& RHICmdList) {
           MipExtentY,
           MipExtentZ);
 
+#pragma region das
+#if ENGINE_VERSION_5_8_OR_HIGHER
+      this->_textureSize = RHICalcTexturePlatformSize(
+          createInfo.SetDimension(ETextureDimension::Texture3D)
+              .SetExtent(int32(MipExtentX), int32(MipExtentY))
+              .SetDepth(uint16(MipExtentZ))).Size;
+#else
       this->_textureSize = RHICalcTexture3DPlatformSize(
           MipExtentX,
           MipExtentY,
@@ -546,10 +574,17 @@ void FCesiumTextureResource::InitRHI(FRHICommandListBase& RHICmdList) {
           textureFlags,
           createInfo,
           alignment);
+#endif
+#pragma endregion
     } else {
       const FIntPoint MipExtents =
           CalcMipMapExtent(this->_width, this->_height, this->_format, 0);
 
+#pragma region das
+#if ENGINE_VERSION_5_8_OR_HIGHER
+      this->_textureSize = RHICalcTexturePlatformSize(
+          createInfo.SetExtent(MipExtents)).Size;
+#else
       this->_textureSize = RHICalcTexture2DPlatformSize(
           MipExtents.X,
           MipExtents.Y,
@@ -559,6 +594,8 @@ void FCesiumTextureResource::InitRHI(FRHICommandListBase& RHICmdList) {
           textureFlags,
           createInfo,
           alignment);
+#endif
+#pragma endregion
     }
 
     INC_DWORD_STAT_BY(STAT_TextureMemory, this->_textureSize);
@@ -708,7 +745,14 @@ FTextureRHIRef FCesiumCreateNewTextureResource::InitializeTextureRHI() {
   //   debugName = UTF8_TO_TCHAR(this->_image.getUniqueAssetId().c_str());
   // }
 
+#pragma region das
+#if ENGINE_VERSION_5_8_OR_HIGHER
+  FRHITextureCreateDesc createInfo =
+      FRHITextureCreateDesc::Create2D(*debugName);
+#else
   FRHIResourceCreateInfo createInfo{*debugName};
+#endif
+#pragma endregion
   createInfo.BulkData = nullptr;
   createInfo.ExtData = _platformExtData;
 
@@ -738,7 +782,8 @@ FTextureRHIRef FCesiumCreateNewTextureResource::InitializeTextureRHI() {
   // RHICreateTexture2D can actually copy over all the mips in one shot,
   // but it expects a particular memory layout. Might be worth configuring
   // Cesium Native's mip-map generation to obey a standard memory layout.
-  FTexture2DRHIRef rhiTexture =
+#pragma region das
+  FTextureRHIRef rhiTexture =
       RHICreateTexture(FRHITextureCreateDesc::Create2D(createInfo.DebugName)
                            .SetExtent(int32(this->_width), int32(this->_height))
                            .SetFormat(this->_format)
@@ -748,7 +793,12 @@ FTextureRHIRef FCesiumCreateNewTextureResource::InitializeTextureRHI() {
                            .SetInitialState(ERHIAccess::Unknown)
                            .SetExtData(createInfo.ExtData)
                            .SetGPUMask(createInfo.GPUMask)
+#if ENGINE_VERSION_5_8_OR_HIGHER
+                           .SetClearValue(createInfo.ClearValue));
+#else
                            .SetClearValue(createInfo.ClearValueBinding));
+#endif
+#pragma endregion
 
   // Copy over all image data (including mip levels)
   for (uint32 i = 0; i < mipCount; ++i) {

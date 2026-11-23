@@ -110,38 +110,44 @@ std::optional<int32_t> getSourceIndexFromModelAndTexture(
   if (pKtxExtension) {
     if (pKtxExtension->source < 0 ||
         pKtxExtension->source >= model.images.size()) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Warning,
           TEXT(
-              "KTX texture source index must be non-negative and less than %d, but is %d"),
+              "KTX texture source index must be non-negative and less than %zu, but is %d"),
           model.images.size(),
           pKtxExtension->source);
+#pragma endregion
       return std::nullopt;
     }
     return std::optional(pKtxExtension->source);
   } else if (pWebpExtension) {
     if (pWebpExtension->source < 0 ||
         pWebpExtension->source >= model.images.size()) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Warning,
           TEXT(
-              "WebP texture source index must be non-negative and less than %d, but is %d"),
+              "WebP texture source index must be non-negative and less than %zu, but is %d"),
           model.images.size(),
           pWebpExtension->source);
+#pragma endregion
       return std::nullopt;
     }
     return std::optional(pWebpExtension->source);
   } else {
     if (texture.source < 0 || texture.source >= model.images.size()) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Warning,
           TEXT(
-              "Texture source index must be non-negative and less than %d, but is %d"),
+              "Texture source index must be non-negative and less than %zu, but is %d"),
           model.images.size(),
           texture.source);
+#pragma endregion
       return std::nullopt;
     }
     return std::optional(texture.source);

@@ -888,8 +888,15 @@ void ACesiumGeoreference::_createSubLevelsFromWorldComposition() {
         FRotator::ZeroRotator,
         spawnParameters);
     pLevelInstance->SetIsSpatiallyLoaded(false);
+#pragma region das
+#if ENGINE_VERSION_5_7_OR_HIGHER
+    pLevelInstance->SetDesiredRuntimeBehavior(
+        ELevelInstanceRuntimeBehavior::LevelStreaming);
+#else
     pLevelInstance->DesiredRuntimeBehavior =
         ELevelInstanceRuntimeBehavior::LevelStreaming;
+#endif
+#pragma endregion
     pLevelInstance->SetActorLabel(pFound->LevelName);
 
     FString levelPath = level.PackageName.ToString() + "." +

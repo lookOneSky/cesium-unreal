@@ -167,7 +167,13 @@ public class CesiumRuntime : ModuleRules
             }
         );
 
+#region das
+#if UE_5_7_OR_LATER
+        CppCompileWarningSettings.ShadowVariableWarningLevel = WarningLevel.Off;
+#else
         ShadowVariableWarningLevel = WarningLevel.Off;
+#endif
+#endregion
         IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_2;
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 

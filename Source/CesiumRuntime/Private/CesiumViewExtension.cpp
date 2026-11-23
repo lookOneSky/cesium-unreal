@@ -5,6 +5,11 @@
 #include "Cesium3DTileset.h"
 #include "CesiumCommon.h"
 #include "Runtime/Launch/Resources/Version.h"
+#pragma region das
+#if ENGINE_VERSION_5_8_OR_HIGHER
+#include "Runtime/Renderer/Private/SceneViewState.h"
+#endif
+#pragma endregion
 
 using namespace Cesium3DTilesSelection;
 

@@ -39,14 +39,16 @@ FCesiumMetadataValue UCesiumPropertyArrayBlueprintLibrary::GetValue(
       [index, &pEnumDefinition = array._pEnumDefinition](
           const auto& v) -> FCesiumMetadataValue {
         if (index < 0 || index >= v.size()) {
+#pragma region das
           FFrame::KismetExecutionMessage(
               *FString::Printf(
                   TEXT(
-                      "Attempted to access index %d from CesiumPropertyArray of length %d!"),
+                      "Attempted to access index %lld from CesiumPropertyArray of length %lld!"),
                   index,
-                  v.size()),
+                  static_cast<int64>(v.size())),
               ELogVerbosity::Warning,
               FName("CesiumPropertyArrayOutOfBoundsWarning"));
+#pragma endregion
           return FCesiumMetadataValue();
         }
         return FCesiumMetadataValue(v[index], pEnumDefinition);
