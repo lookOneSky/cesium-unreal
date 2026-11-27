@@ -1,7 +1,7 @@
 [submodule "extern/cesium-native"]
 	path = extern/cesium-native
 	url = https://github.com/lookOneSky/cesium-native-self.git
-	branch = codex/v2.30.0-custom-sync
+	branch = Das230
 [submodule "extern/MikkTSpace"]
 	path = extern/MikkTSpace
 	url = https://github.com/mmikk/MikkTSpace.git
