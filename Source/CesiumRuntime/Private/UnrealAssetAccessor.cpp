@@ -1,6 +1,9 @@
 // Copyright 2020-2024 CesiumGS, Inc. and Contributors
 
 #include "UnrealAssetAccessor.h"
+#pragma region das
+#include "WasmAssetRequest.h"
+#pragma endregion
 #include "Async/Async.h"
 #include "Async/AsyncWork.h"
 
@@ -182,6 +185,14 @@ UnrealAssetAccessor::get(
     const std::string& url,
     const std::vector<CesiumAsync::IAssetAccessor::THeader>& headers) {
 
+#pragma region das
+#if defined(PLATFORM_WASM) && PLATFORM_WASM
+  if (!isFile(url))
+  {
+    return WasmAssetRequest::Create(asyncSystem, "GET", url, headers, {});
+  }
+#endif
+#pragma endregion
   CESIUM_TRACE_BEGIN_IN_TRACK("requestAsset");
 
   if (isFile(url)) {
@@ -238,7 +249,11 @@ UnrealAssetAccessor::request(
     const std::string& url,
     const std::vector<CesiumAsync::IAssetAccessor::THeader>& headers,
     const std::span<const std::byte>& contentPayload) {
-
+#pragma region das
+#if defined(PLATFORM_WASM) && PLATFORM_WASM
+  return WasmAssetRequest::Create(asyncSystem, verb, url, headers, contentPayload);
+#else
+#pragma endregion
   const FString& userAgent = this->_userAgent;
   const TMap<FString, FString>& cesiumRequestHeaders =
       this->_cesiumRequestHeaders;
@@ -287,6 +302,9 @@ UnrealAssetAccessor::request(
 
         pRequest->ProcessRequest();
       });
+#pragma region das
+#endif
+#pragma endregion
 }
 
 void UnrealAssetAccessor::tick() noexcept {

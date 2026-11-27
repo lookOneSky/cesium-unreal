@@ -14,6 +14,15 @@ vcpkg_from_git(
         CESIUM-0001-do-not-define-_DEBUG.patch
 )
 file(REMOVE "${SOURCE_PATH}/other_include/zstd_errors.h")
+# region das
+if (VCPKG_TARGET_IS_EMSCRIPTEN)
+    vcpkg_replace_string("${SOURCE_PATH}/CMakeLists.txt"
+        "if(EMSCRIPTEN)\n    set(\n        KTX_EMC_LINK_FLAGS"
+        "if(EMSCRIPTEN AND NOT KTX_FEATURE_STATIC_LIBRARY)\n    set(\n        KTX_EMC_LINK_FLAGS")
+    vcpkg_replace_string("${SOURCE_PATH}/lib/astc-encoder/Source/cmake_core.cmake"
+        ":-ffp-model=precise>" ":-fno-fast-math>")
+endif()
+# endregion
 
 vcpkg_list(SET OPTIONS)
 # if(VCPKG_TARGET_IS_WINDOWS)

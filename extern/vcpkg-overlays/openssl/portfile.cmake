@@ -7,6 +7,21 @@
 # and it should _not_ end with a slash.
 # For example: `C:/Program Files/Epic Games/UE_5.3`
 
+# region das
+if (VCPKG_CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
+  if (VCPKG_HOST_IS_WINDOWS AND DEFINED ENV{CESIUM_MSYS_ROOT})
+    function(vcpkg_acquire_msys out_msys_root)
+      set("${out_msys_root}" "$ENV{CESIUM_MSYS_ROOT}" PARENT_SCOPE)
+    endfunction()
+  endif()
+  set(CURRENT_PORT_DIR "${VCPKG_ROOT_DIR}/ports/openssl")
+  file(READ "${CURRENT_PORT_DIR}/vcpkg.json" OPENSSL_PORT_MANIFEST)
+  string(JSON VERSION GET "${OPENSSL_PORT_MANIFEST}" version)
+  include("${CURRENT_PORT_DIR}/portfile.cmake")
+  return()
+endif()
+# endregion
+
 set(VCPKG_POLICY_EMPTY_PACKAGE enabled)
 
 if (NOT DEFINED ENV{UNREAL_ENGINE_ROOT})

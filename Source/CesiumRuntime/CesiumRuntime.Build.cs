@@ -13,7 +13,9 @@ public class CesiumRuntime : ModuleRules
     {
         PublicIncludePaths.AddRange(
             new string[] {
-                Path.Combine(ModuleDirectory, "../ThirdParty/include")
+#region das
+                Path.Combine(ModuleDirectory, Target.Platform.ToString() == "Wasm" ? "../ThirdParty/Wasm/include" : "../ThirdParty/include")
+#endregion
             }
         );
 
@@ -57,6 +59,18 @@ public class CesiumRuntime : ModuleRules
             platform = "iOS-ARM64-";
             libSearchPattern = "lib*.a";
         }
+#region das
+        else if (Target.Platform.ToString() == "Wasm")
+        {
+            platform = "Emscripten-" + Target.Architecture + "-";
+            libSearchPattern = "lib*.a";
+            PublicSystemLibraries.Add("-sDISABLE_EXCEPTION_CATCHING=0");
+            PublicSystemLibraries.Add("-sFETCH=1");
+            PublicSystemLibraries.Add("-sFETCH_SUPPORT_INDEXEDDB=0");
+            PrivateDefinitions.Add("HAS_FUTIME=0");
+            PrivateDefinitions.Add("UTIME_NEEDS_CLOSED_FILE=1");
+        }
+#endregion
         else
         {
             throw new InvalidOperationException("Cesium for Unreal does not support this platform.");
@@ -85,12 +99,21 @@ public class CesiumRuntime : ModuleRules
                 .Where(libraryPath =>
                 {
                     string libraryName = Path.GetFileNameWithoutExtension(libraryPath);
-                    return !libraryName.Equals("libcrypto", StringComparison.OrdinalIgnoreCase) &&
+#region das
+                    return Target.Platform.ToString() == "Wasm" ||
+                           !libraryName.Equals("libcrypto", StringComparison.OrdinalIgnoreCase) &&
                            !libraryName.Equals("libssl", StringComparison.OrdinalIgnoreCase);
+#endregion
                 })
                 .ToArray()
             : new string[0];
 
+#region das
+        if (Target.Platform.ToString() == "Wasm" && allLibs.Length == 0)
+        {
+            throw new BuildException("Cesium Wasm libraries are missing: " + libPath);
+        }
+#endregion
         PublicAdditionalLibraries.AddRange(allLibs);
 
         PublicDependencyModuleNames.AddRange(
@@ -109,20 +132,31 @@ public class CesiumRuntime : ModuleRules
                 "SunPosition",
                 "DeveloperSettings",
                 "UMG",
-                "Renderer",
-                "OpenSSL"
+#region das
+                "Renderer"
+#endregion
             }
         );
 
+#region das
+        if (Target.Platform.ToString() != "Wasm")
+        {
+            PublicDependencyModuleNames.Add("OpenSSL");
+        }
+#endregion
         // Use UE's MikkTSpace on most platforms, except Android and iOS.
         // On those platforms, UE's isn't available, so we use our own.
-        if (Target.Platform != UnrealTargetPlatform.Android && Target.Platform != UnrealTargetPlatform.IOS)
+#region das
+        if (Target.Platform != UnrealTargetPlatform.Android && Target.Platform != UnrealTargetPlatform.IOS && Target.Platform.ToString() != "Wasm")
+#endregion
         {
             PrivateDependencyModuleNames.Add("MikkTSpace");
         }
         else
         {
-            PrivateIncludePaths.Add(Path.Combine(ModuleDirectory, "../ThirdParty/include/mikktspace"));
+#region das
+            PrivateIncludePaths.Add(Path.Combine(ModuleDirectory, Target.Platform.ToString() == "Wasm" ? "../ThirdParty/Wasm/include/mikktspace" : "../ThirdParty/include/mikktspace"));
+#endregion
         }
 
         PublicDefinitions.AddRange(

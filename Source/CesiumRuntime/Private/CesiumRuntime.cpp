@@ -71,6 +71,11 @@ CesiumAsync::AsyncSystem& getAsyncSystem() noexcept {
 namespace {
 
 std::string getCacheDatabaseName() {
+#pragma region das
+#if defined(PLATFORM_WASM) && PLATFORM_WASM
+  return ":memory:";
+#else
+#pragma endregion
 #if PLATFORM_ANDROID
   FString BaseDirectory = FPaths::ProjectPersistentDownloadDir();
 #elif PLATFORM_IOS
@@ -96,6 +101,9 @@ std::string getCacheDatabaseName() {
       *PlatformAbsolutePath);
 
   return TCHAR_TO_UTF8(*PlatformAbsolutePath);
+#pragma region das
+#endif
+#pragma endregion
 }
 
 } // namespace

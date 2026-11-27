@@ -14,13 +14,13 @@
 	"IsBetaVersion": false,
 	"IsExperimentalVersion": false,
 	"Installed": false,
-	"SupportedTargetPlatforms": [ "Win64", "Mac", "Linux", "Android", "IOS" ],
+	"SupportedTargetPlatforms": [ "Win64", "Mac", "Linux", "Android", "IOS", "Wasm" ],
 	"Modules": [
 		{
 			"Name": "CesiumRuntime",
 			"Type": "Runtime",
 			"LoadingPhase": "PostConfigInit",
-			"WhitelistPlatforms": [ "Win64", "Mac", "Linux", "Android", "IOS" ]
+			"WhitelistPlatforms": [ "Win64", "Mac", "Linux", "Android", "IOS", "Wasm" ]
 		},
 		{
 			"Name": "CesiumEditor",

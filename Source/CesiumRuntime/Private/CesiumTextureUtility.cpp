@@ -435,37 +435,59 @@ std::optional<EPixelFormat> getPixelFormatForImageAsset(
     switch (imageCesium.compressedPixelFormat) {
     case CesiumGltf::GpuCompressedPixelFormat::ETC1_RGB:
       return EPixelFormat::PF_ETC1;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case CesiumGltf::GpuCompressedPixelFormat::ETC2_RGBA:
       return EPixelFormat::PF_ETC2_RGBA;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case CesiumGltf::GpuCompressedPixelFormat::BC1_RGB:
       return EPixelFormat::PF_DXT1;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case CesiumGltf::GpuCompressedPixelFormat::BC3_RGBA:
       return EPixelFormat::PF_DXT5;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case CesiumGltf::GpuCompressedPixelFormat::BC4_R:
       return EPixelFormat::PF_BC4;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case CesiumGltf::GpuCompressedPixelFormat::BC5_RG:
       return EPixelFormat::PF_BC5;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case CesiumGltf::GpuCompressedPixelFormat::BC7_RGBA:
       return EPixelFormat::PF_BC7;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case CesiumGltf::GpuCompressedPixelFormat::ASTC_4x4_RGBA:
       return EPixelFormat::PF_ASTC_4x4;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case CesiumGltf::GpuCompressedPixelFormat::PVRTC2_4_RGBA:
       return EPixelFormat::PF_PVRTC2;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case CesiumGltf::GpuCompressedPixelFormat::ETC2_EAC_R11:
       return EPixelFormat::PF_ETC2_R11_EAC;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case CesiumGltf::GpuCompressedPixelFormat::ETC2_EAC_RG11:
       return EPixelFormat::PF_ETC2_RG11_EAC;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     default:
       // Unsupported compressed texture format.
       return std::nullopt;
@@ -476,10 +498,14 @@ std::optional<EPixelFormat> getPixelFormatForImageAsset(
     switch (imageCesium.channels) {
     case 1:
       return PF_R8;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case 2:
       return PF_R8G8;
-      break;
+#pragma region das
+      // break;
+#pragma endregion
     case 3:
     case 4:
     default:
@@ -487,7 +513,9 @@ std::optional<EPixelFormat> getPixelFormatForImageAsset(
     };
   }
 
-  return std::nullopt;
+#pragma region das
+  // return std::nullopt;
+#pragma endregion
 }
 
 } // namespace CesiumTextureUtility

@@ -57,10 +57,22 @@ set(PRIVATE_CESIUM_SQLITE ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
 
 #add jiangshuo
-set(CMAKE_INSTALL_PREFIX "${CMAKE_CURRENT_LIST_DIR}/../Source/ThirdParty" CACHE PATH "Installation directory" FORCE)
+# region das
+if (EMSCRIPTEN)
+    set(CMAKE_INSTALL_PREFIX "${CMAKE_CURRENT_LIST_DIR}/../Source/ThirdParty/Wasm" CACHE PATH "Installation directory" FORCE)
+else()
+    set(CMAKE_INSTALL_PREFIX "${CMAKE_CURRENT_LIST_DIR}/../Source/ThirdParty" CACHE PATH "Installation directory" FORCE)
+endif()
+# endregion
 #set(CMAKE_INSTALL_PREFIX E:/CodeAll/DasLMSK/Plugins/cesium-unreal/Source/ThirdParty)
 
-set(CMAKE_INSTALL_LIBDIR ${CMAKE_INSTALL_PREFIX}/lib/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}-$<IF:$<CONFIG:Debug>,Debug,Release>)
+# region das
+if (EMSCRIPTEN)
+    set(CMAKE_INSTALL_LIBDIR ${CMAKE_CURRENT_LIST_DIR}/../Source/ThirdParty/lib/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}-$<IF:$<CONFIG:Debug>,Debug,Release>)
+else()
+    set(CMAKE_INSTALL_LIBDIR ${CMAKE_INSTALL_PREFIX}/lib/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}-$<IF:$<CONFIG:Debug>,Debug,Release>)
+endif()
+# endregion
 
 # Always define NDEBUG, since Unreal does in debug anyway.
 # We don't want any mismatches, especially with class member ordering.
@@ -126,15 +138,21 @@ if (NOT VCPKG_TRIPLET)
 endif()
 
 # Our OpenSSL is part of Unreal Engine, so need to install it.
-set(CESIUM_EXCLUDE_INSTALL_HEADERS openssl)
-set(CESIUM_EXCLUDE_INSTALL_STATIC_LIBS openssl)
+# region das
+if (NOT EMSCRIPTEN)
+    set(CESIUM_EXCLUDE_INSTALL_HEADERS openssl)
+    set(CESIUM_EXCLUDE_INSTALL_STATIC_LIBS openssl)
+endif()
+# endregion
 
 add_subdirectory(cesium-native)
 
 # cesium-native doesn't require this header to be public, but Cesium for Unreal wants to use it.
 #install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/cesium-native/extern/stb/stb_image_resize.h TYPE INCLUDE)
 
-if (ANDROID OR IOS)
+# region das
+if (ANDROID OR IOS OR EMSCRIPTEN)
+# endregion
     # Unreal Engine doesn't include MikkTSpace on Android or iOS.
     # So add our own.
     add_library(MikkTSpace MikkTSpace/mikktspace.c)
@@ -150,9 +168,18 @@ option(BUILD_SHARED_LIB OFF)
 option(SUPPORT_CONSOLE_APP OFF)
 set(LIB_INSTALL_DIR ${CMAKE_INSTALL_LIBDIR})
 add_subdirectory(tidy-html5)
+# region das
+if (EMSCRIPTEN)
+    target_compile_definitions(tidy-static PUBLIC HAS_FUTIME=0 UTIME_NEEDS_CLOSED_FILE=1)
+endif()
+# endregion
 
 # Don't build the cesium-native tests by default
-set_target_properties(cesium-native-tests PROPERTIES EXCLUDE_FROM_ALL 1 EXCLUDE_FROM_DEFAULT_BUILD 1)
+# region das
+if (TARGET cesium-native-tests)
+    set_target_properties(cesium-native-tests PROPERTIES EXCLUDE_FROM_ALL 1 EXCLUDE_FROM_DEFAULT_BUILD 1)
+endif()
+# endregion
 
 add_subdirectory(swl-variant)
 install(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/swl-variant/include/" DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
