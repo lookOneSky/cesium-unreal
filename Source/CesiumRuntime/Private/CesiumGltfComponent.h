@@ -23,6 +23,10 @@ class UMaterialInterface;
 class UMaterial;
 class UTexture2D;
 class UStaticMeshComponent;
+#pragma region das
+class UBoxComponent;
+class GltfCreateProcessBase;
+#pragma endregion
 
 namespace CreateGltfOptions {
 struct CreateModelOptions;
@@ -59,7 +63,9 @@ struct FRasterOverlayTile {
 };
 
 UCLASS()
-class UCesiumGltfComponent : public USceneComponent, public ICesiumLoadedTile {
+#pragma region das
+class CESIUMRUNTIME_API UCesiumGltfComponent : public USceneComponent, public ICesiumLoadedTile {
+#pragma endregion
   GENERATED_BODY()
 
 public:
@@ -79,7 +85,10 @@ public:
       const glm::dmat4x4& transform,
       CreateGltfOptions::CreateModelOptions&& options,
       const CesiumGeospatial::Ellipsoid& ellipsoid =
-          CesiumGeospatial::Ellipsoid::WGS84);
+#pragma region das
+          CesiumGeospatial::Ellipsoid::WGS84,
+      GltfCreateProcessBase* pProcess = nullptr);
+#pragma endregion
 
   static UCesiumGltfComponent* CreateOnGameThread(
       CesiumGltf::Model& model,
@@ -144,7 +153,22 @@ public:
 
   void UpdateFade(float fadePercentage, bool fadingIn);
 
+#pragma region das
+  void SetLimitCollisionUpdate(bool bLimit);
+  void UpdateTileBoundingBox(const Cesium3DTilesSelection::Tile& Tile, const glm::dmat4& CesiumToUnrealTransform, const CesiumGeospatial::Ellipsoid& Ellipsoid, bool bShow);
+  void SetTileBoundingBoxVisible(bool bVisible);
+#pragma endregion
+
 private:
   UPROPERTY()
   UTexture2D* Transparent1x1 = nullptr;
+
+#pragma region das
+  UPROPERTY()
+  UBoxComponent* TileBoundingBoxComponent = nullptr;
+
+  ECollisionEnabled::Type mnLastType = ECollisionEnabled::NoCollision;
+  bool mbLimitCollisionUpdate = false;//是否限制3Dtiles的碰撞更新，瓦块多情况下更新主线程卡顿
+#pragma endregion
+
 };

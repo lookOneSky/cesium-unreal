@@ -61,6 +61,15 @@ THIRD_PARTY_INCLUDES_START
 #include <memory>
 #include <spdlog/spdlog.h>
 
+#pragma region Das
+#include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
+#include "Serialization/JsonSerializer.h"
+#include "Serialization/JsonReader.h"
+#include "DasCesium/GltfCreateProcessBase.h"
+#include "CesiumUtility/Uri.h"
+#pragma endregion
+
 #ifdef CESIUM_DEBUG_TILE_STATES
 #include "HAL/PlatformFileManager.h"
 
@@ -111,7 +120,9 @@ ACesium3DTileset::ACesium3DTileset()
       _beforeMoviePreloadAncestors(PreloadAncestors),
       _beforeMoviePreloadSiblings(PreloadSiblings),
       _beforeMovieLoadingDescendantLimit(LoadingDescendantLimit),
-      _beforeMovieUseLodTransitions(true),
+#pragma region das
+      _beforeMovieUseLodTransitions(UseLodTransitions),
+#pragma endregion
 
       _scaleUsingDPI(false),
       _tilesToHideNextFrame(),
@@ -133,6 +144,10 @@ ACesium3DTileset::ACesium3DTileset()
   this->Root = this->RootComponent;
 
   PlatformName = UGameplayStatics::GetPlatformName();
+
+#pragma region Das
+  mnMillSecondSlow = 100;
+#pragma endregion
 }
 
 ACesium3DTileset::~ACesium3DTileset() {
@@ -359,7 +374,11 @@ void ACesium3DTileset::TroubleshootToken() {
 
 void ACesium3DTileset::AddFocusViewportDelegate() {
 #if WITH_EDITOR
-  FEditorDelegates::OnFocusViewportOnActors.AddLambda(
+#pragma region das
+  // Das: 使用弱引用lambda，Actor销毁后自动失效，避免野指针
+  FEditorDelegates::OnFocusViewportOnActors.AddWeakLambda(
+      this,
+#pragma endregion
       [this](const TArray<AActor*>& actors) {
         if (actors.Num() == 1 && actors[0] == this) {
           this->OnFocusEditorViewportOnThis();
@@ -531,6 +550,24 @@ void ACesium3DTileset::SetCreateNavCollision(bool bCreateNavCollision) {
   }
 }
 
+#pragma region das
+// 设置是否允许瓦块Mesh保留CPU可访问数据，变化时销毁并重新加载瓦块集使其对已加载瓦块生效
+void ACesium3DTileset::SetAllowMeshCPUAccess(bool bInAllowMeshCPUAccess) {
+  if (this->AllowMeshCPUAccess != bInAllowMeshCPUAccess) {
+    this->AllowMeshCPUAccess = bInAllowMeshCPUAccess;
+    this->DestroyTileset();
+  }
+}
+
+// 设置是否强制禁止瓦块投射阴影，变化时销毁并重新加载瓦块集使其对已加载瓦块生效
+void ACesium3DTileset::SetForbidCastShadow(bool bInForbidCastShadow) {
+  if (this->ForbidCastShadow != bInForbidCastShadow) {
+    this->ForbidCastShadow = bInForbidCastShadow;
+    this->DestroyTileset();
+  }
+}
+#pragma endregion
+
 void ACesium3DTileset::SetAlwaysIncludeTangents(bool bAlwaysIncludeTangents) {
   if (this->AlwaysIncludeTangents != bAlwaysIncludeTangents) {
     this->AlwaysIncludeTangents = bAlwaysIncludeTangents;
@@ -559,6 +596,17 @@ void ACesium3DTileset::SetIgnoreKhrMaterialsUnlit(
     this->DestroyTileset();
   }
 }
+
+#pragma region das
+void ACesium3DTileset::SetIgnoreTilesetGltfUpAxis(bool bIgnoreTilesetGltfUpAxis)
+{
+  if (this->IgnoreTilesetGltfUpAxis != bIgnoreTilesetGltfUpAxis)
+  {
+    this->IgnoreTilesetGltfUpAxis = bIgnoreTilesetGltfUpAxis;
+    this->DestroyTileset();
+  }
+}
+#pragma endregion
 
 void ACesium3DTileset::SetMaterial(UMaterialInterface* InMaterial) {
   if (this->Material != InMaterial) {
@@ -735,6 +783,14 @@ void ACesium3DTileset::OnFocusEditorViewportOnThis() {
   FVector unrealCenter =
       pGeoreference->TransformEarthCenteredEarthFixedPositionToUnreal(
           VecMath::createVector(ecefCenter));
+
+#pragma region Das
+  // Das: 包围盒为Tileset原始坐标，需要叠加Actor变换（用户位置、缩放、ENU偏移）才是实际显示位置
+  const FTransform& transActor = this->GetActorTransform();
+  unrealCameraPosition = transActor.TransformPosition(unrealCameraPosition);
+  unrealCenter = transActor.TransformPosition(unrealCenter);
+#pragma endregion
+
   FVector unrealCameraFront =
       (unrealCenter - unrealCameraPosition).GetSafeNormal();
   FVector unrealCameraRight =
@@ -801,6 +857,12 @@ void ACesium3DTileset::HandleOnGeoreferenceEllipsoidChanged(
 // Called when the game starts or when spawned
 void ACesium3DTileset::BeginPlay() {
   Super::BeginPlay();
+
+#pragma region Das
+  mbBeginPlay = true;
+	ReadSlowTilesFromJson();
+#pragma endregion
+
 
   this->ResolveGeoreference();
   this->ResolveCameraManager();
@@ -958,6 +1020,13 @@ getSupportedGpuCompressedPixelFormats() {
 }
 } // namespace
 
+#pragma region Das
+GltfCreateProcessBase* ACesium3DTileset::CreateGltfCreateProcess(
+    Cesium3DTilesSelection::TileLoadResult& tileLoadResult) {
+  return nullptr;
+}
+#pragma endregion
+
 void ACesium3DTileset::LoadTileset() {
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::LoadTileset)
 
@@ -973,11 +1042,13 @@ void ACesium3DTileset::LoadTileset() {
 
   AWorldSettings* pWorldSettings = pWorld->GetWorldSettings();
   if (pWorldSettings && pWorldSettings->bEnableWorldBoundsChecks) {
+#pragma region das
     UE_LOG(
         LogCesium,
         Warning,
         TEXT(
             "\"Enable World Bounds Checks\" in the world settings is currently enabled. Please consider disabling it to avoid potential issues."));
+#pragma endregion
   }
 
   // Make sure we have a valid Cesium ion server if we need one.
@@ -1141,53 +1212,9 @@ void ACesium3DTileset::LoadTileset() {
         TCHAR_TO_UTF8(*Value)});
   }
 
-  switch (this->TilesetSource) {
-  case ETilesetSource::FromEllipsoid:
-    UE_LOG(LogCesium, Log, TEXT("Loading tileset from ellipsoid"));
-    this->_pTileset = TUniquePtr<Cesium3DTilesSelection::Tileset>(
-        Cesium3DTilesSelection::EllipsoidTilesetLoader::createTileset(
-            externals,
-            options)
-            .release());
-    break;
-  case ETilesetSource::FromUrl:
-    UE_LOG(LogCesium, Log, TEXT("Loading tileset from URL %s"), *this->Url);
-    this->_pTileset = MakeUnique<Cesium3DTilesSelection::Tileset>(
-        externals,
-        TCHAR_TO_UTF8(*this->Url),
-        options);
-    break;
-  case ETilesetSource::FromCesiumIon:
-    UE_LOG(
-        LogCesium,
-        Log,
-        TEXT("Loading tileset for asset ID %d"),
-        this->IonAssetID);
-    FString token = this->IonAccessToken.IsEmpty()
-                        ? this->CesiumIonServer->DefaultIonAccessToken
-                        : this->IonAccessToken;
-
-#if WITH_EDITOR
-    this->CesiumIonServer->ResolveApiUrl();
-#endif
-
-    std::string ionAssetEndpointUrl =
-        TCHAR_TO_UTF8(*this->CesiumIonServer->ApiUrl);
-
-    if (!ionAssetEndpointUrl.empty()) {
-      // Make sure the URL ends with a slash
-      if (!ionAssetEndpointUrl.empty() && *ionAssetEndpointUrl.rbegin() != '/')
-        ionAssetEndpointUrl += '/';
-
-      this->_pTileset = MakeUnique<Cesium3DTilesSelection::Tileset>(
-          externals,
-          static_cast<uint32_t>(this->IonAssetID),
-          TCHAR_TO_UTF8(*token),
-          options,
-          ionAssetEndpointUrl);
-    }
-    break;
-  }
+#pragma region Das
+  CreateTileset(externals, options);
+#pragma endregion
 
   this->_pFeaturesMetadataComponent =
       this->FindComponentByClass<UCesiumFeaturesMetadataComponent>();
@@ -1265,11 +1292,13 @@ void ACesium3DTileset::LoadTileset() {
         *this->Url);
     break;
   case ETilesetSource::FromCesiumIon:
+#pragma region das
     UE_LOG(
         LogCesium,
         Log,
-        TEXT("Loading tileset for asset ID %d done"),
+        TEXT("Loading tileset for asset ID %lld done"),
         this->IonAssetID);
+#pragma endregion
     break;
   }
 
@@ -1306,11 +1335,13 @@ void ACesium3DTileset::DestroyTileset() {
         *this->Url);
     break;
   case ETilesetSource::FromCesiumIon:
+#pragma region das
     UE_LOG(
         LogCesium,
         Verbose,
-        TEXT("Destroying tileset for asset ID %d"),
+        TEXT("Destroying tileset for asset ID %lld"),
         this->IonAssetID);
+#pragma endregion
     break;
   }
 
@@ -1377,16 +1408,20 @@ void ACesium3DTileset::DestroyTileset() {
         *this->Url);
     break;
   case ETilesetSource::FromCesiumIon:
+#pragma region das
     UE_LOG(
         LogCesium,
         Verbose,
-        TEXT("Destroying tileset for asset ID %d done"),
+        TEXT("Destroying tileset for asset ID %lld done"),
         this->IonAssetID);
+#pragma endregion
     break;
   }
 }
 
-std::vector<FCesiumCamera> ACesium3DTileset::GetCameras() const {
+#pragma region Das
+std::vector<FCesiumCamera> ACesium3DTileset::GetCameras(){
+#pragma endregion
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::CollectCameras)
   ACesiumCameraManager* pCameraManager = this->ResolvedCameraManager;
   std::vector<FCesiumCamera> cameras;
@@ -1948,6 +1983,10 @@ void ACesium3DTileset::updateLastViewUpdateResultState(
     const TSoftObjectPtr<ACesiumGeoreference> Georeference =
         ResolveGeoreference();
     check(Georeference);
+#pragma region das
+    const CesiumGeospatial::Ellipsoid& nativeEllipsoid = Georeference->GetEllipsoid()->GetNativeEllipsoid();
+    const glm::dmat4& cesiumToUnrealTransform = this->GetCesiumTilesetToUnrealRelativeWorldTransform();
+#pragma endregion
 
     for (const Cesium3DTilesSelection::Tile::ConstPointer& pTile :
          result.tilesToRenderThisFrame) {
@@ -1970,6 +2009,33 @@ void ACesium3DTileset::updateLastViewUpdateResultState(
 
       DrawDebugString(World, unrealCenter, text, nullptr, FColor::Red, 0, true);
     }
+#pragma region das
+    forEachRenderableTile(result.tilesToRenderThisFrame, [&cesiumToUnrealTransform, &nativeEllipsoid](const auto& pTile, UCesiumGltfComponent* pGltf)
+    {
+      pGltf->UpdateTileBoundingBox(*pTile, cesiumToUnrealTransform, nativeEllipsoid, true);
+    });
+    forEachRenderableTile(result.tilesFadingOut, [](const auto& pTile, UCesiumGltfComponent* pGltf)
+    {
+      pGltf->SetTileBoundingBoxVisible(false);
+    });
+    this->_tileBoundingBoxesWereVisible = true;
+  }
+  else if (this->_tileBoundingBoxesWereVisible && this->_pTileset)
+  {
+    this->_pTileset->forEachLoadedTile([](const Cesium3DTilesSelection::Tile& tile)
+    {
+      const auto* pRenderContent = tile.getContent().getRenderContent();
+      if (pRenderContent)
+      {
+        auto* pGltf = static_cast<UCesiumGltfComponent*>(pRenderContent->getRenderResources());
+        if (pGltf)
+        {
+          pGltf->SetTileBoundingBoxVisible(false);
+        }
+      }
+    });
+    this->_tileBoundingBoxesWereVisible = false;
+#pragma endregion
   }
 
 #ifdef CESIUM_DEBUG_TILE_STATES
@@ -2011,15 +2077,17 @@ void ACesium3DTileset::updateLastViewUpdateResultState(
     this->_lastMaxDepthVisited = result.maxDepthVisited;
 
     if (this->LogSelectionStats) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Display,
           TEXT(
-              "%s: %d ms, Unreal Frame #%d, Tileset Frame: #%d, Visited %d, Culled Visited %d, Rendered %d, Culled %d, Occluded %d, Waiting For Occlusion Results %d, Max Depth Visited: %d, Loading-Worker %d, Loading-Main %d, Loaded tiles %g%%"),
+              "%s: %lld ms, Unreal Frame #%llu, Tileset Frame: #%d, Visited %u, Culled Visited %u, Rendered %zu, Culled %u, Occluded %u, Waiting For Occlusion Results %u, Max Depth Visited: %u, Loading-Worker %d, Loading-Main %d, Loaded tiles %g%%"),
           *this->GetName(),
-          (std::chrono::high_resolution_clock::now() - this->_startTime)
+          static_cast<int64>(
+              (std::chrono::high_resolution_clock::now() - this->_startTime)
                   .count() /
-              1000000,
+              1000000),
           GFrameCounter,
           result.frameNumber,
           result.tilesVisited,
@@ -2032,19 +2100,22 @@ void ACesium3DTileset::updateLastViewUpdateResultState(
           result.workerThreadTileLoadQueueLength,
           result.mainThreadTileLoadQueueLength,
           this->LoadProgress);
+#pragma endregion
     }
 
     if (this->LogSharedAssetStats && this->_pTileset) {
       const Cesium3DTilesSelection::TilesetSharedAssetSystem::ImageDepot&
           imageDepot = *this->_pTileset->getSharedAssetSystem().pImage;
+#pragma region das
       UE_LOG(
           LogCesium,
           Display,
           TEXT(
-              "Images shared asset depot: %d distinct assets, %d inactive assets pending deletion (%d bytes)"),
+              "Images shared asset depot: %zu distinct assets, %zu inactive assets pending deletion (%lld bytes)"),
           imageDepot.getAssetCount(),
           imageDepot.getInactiveAssetCount(),
-          imageDepot.getInactiveAssetTotalSizeBytes());
+          static_cast<int64>(imageDepot.getInactiveAssetTotalSizeBytes()));
+#pragma endregion
     }
   }
 }
@@ -2055,7 +2126,13 @@ void ACesium3DTileset::showTilesToRender(
   forEachRenderableTile(
       tiles,
       [&RootComponent = this->RootComponent,
-       &BodyInstance = this->BodyInstance](
+#pragma region das
+       &BodyInstance = this->BodyInstance,
+       CreatePhysicsMeshes = CreatePhysicsMeshes,
+       LimitCollisionUpdate = LimitCollisionUpdate,
+       DrawTileInfo = DrawTileInfo
+       ](
+#pragma endregion
           const Cesium3DTilesSelection::Tile::ConstPointer& pTile,
           UCesiumGltfComponent* pGltf) {
         applyActorCollisionSettings(BodyInstance, pGltf);
@@ -2066,6 +2143,12 @@ void ACesium3DTileset::showTilesToRender(
           bool attached = pGltf->AttachToComponent(
               RootComponent,
               FAttachmentTransformRules::KeepRelativeTransform);
+#pragma region Das
+          if (LimitCollisionUpdate)
+          {
+            pGltf->SetLimitCollisionUpdate(true);
+          }
+#pragma endregion
           if (!attached) {
             FString tileIdString(
                 Cesium3DTilesSelection::TileIdUtilities::createTileIdString(
@@ -2084,10 +2167,19 @@ void ACesium3DTileset::showTilesToRender(
           pGltf->SetVisibility(true, true);
         }
 
+#pragma region das
+        if (!DrawTileInfo)
         {
-          TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::SetCollisionEnabled)
-          pGltf->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+          pGltf->SetTileBoundingBoxVisible(false);
         }
+				{
+					TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::SetCollisionEnabled)
+          if (CreatePhysicsMeshes)
+          {
+						pGltf->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+          }
+				}
+#pragma endregion
       });
 }
 
@@ -2216,9 +2308,42 @@ void ACesium3DTileset::Tick(float DeltaTime) {
     this->_pTileset->loadTiles();
   }
 
+#pragma region Das
+	TagSlowTile();
+
+
+#ifdef SHOW_3DTILES_LOAD_TIME
+  std::vector<std::string> vecTiles;
+  this->_pTileset->getLoadedTiles(vecTiles);
+
+  FDateTime time = FDateTime::Now();
+  for (const std::string& tile : vecTiles) {
+    std::string tileID = CesiumUtility::Uri::uriPathToNativePath(tile);
+    FString strTileID = UTF8_TO_TCHAR(tileID.c_str());
+    FString strFileName = FPaths::GetCleanFilename(strTileID);
+    UE_LOG(
+        LogCesium,
+        Log, TEXT("Loaded Tile: %s"), *strFileName);
+
+    {
+      std::lock_guard<std::mutex> lock(mmutex);
+      mmapTile2TimeBeignLoad.Add(strFileName, time);
+    }
+  }
+  this->_pTileset->clearLoadedTiles();
+#endif
+
+#pragma endregion
+
   updateLastViewUpdateResultState(*pResult);
 
-  removeCollisionForTiles(pResult->tilesFadingOut);
+#pragma region Das
+  if (CreatePhysicsMeshes)
+  {
+		removeCollisionForTiles(pResult->tilesFadingOut);
+  }
+#pragma endregion
+
   removeVisibleTilesFromList(
       this->_tilesToHideNextFrame,
       pResult->tilesToRenderThisFrame);
@@ -2324,6 +2449,13 @@ void ACesium3DTileset::PostEditChangeProperty(
           GET_MEMBER_NAME_CHECKED(ACesium3DTileset, CreateNavCollision) ||
       PropName ==
           GET_MEMBER_NAME_CHECKED(ACesium3DTileset, AlwaysIncludeTangents) ||
+#pragma region das
+      PropName ==
+          GET_MEMBER_NAME_CHECKED(ACesium3DTileset, AllowMeshCPUAccess) ||
+      PropName ==
+          GET_MEMBER_NAME_CHECKED(ACesium3DTileset, ForbidCastShadow) ||
+      PropName == GET_MEMBER_NAME_CHECKED(ACesium3DTileset, IgnoreTilesetGltfUpAxis) ||
+#pragma endregion
       PropName ==
           GET_MEMBER_NAME_CHECKED(ACesium3DTileset, GenerateSmoothNormals) ||
       PropName == GET_MEMBER_NAME_CHECKED(ACesium3DTileset, EnableWaterMask) ||
@@ -2540,3 +2672,225 @@ void ACesium3DTileset::SetLifecycleEventReceiver(UObject* EventReceiver) {
           UCesium3DTilesetLifecycleEventReceiver::StaticClass()))
     this->_pLifecycleEventReceiver = EventReceiver;
 }
+#pragma region Das
+void ACesium3DTileset::WriteSlowTilesToJson() {
+	if (!IsHoldSlowTileAndBeginPlay())
+	{
+		return;
+	}
+
+	// 获取项目目录
+	FString ProjectDir = FPaths::ProjectDir();
+	FString JsonFileName = ProjectDir / (Url + TEXT("_slowTiles.json"));
+
+	// 将 msetSetSlows 转换为 JSON 数组
+	TArray<TSharedPtr<FJsonValue>> JsonArray;
+	for (const FString& Tile : msetSetSlows) {
+		JsonArray.Add(MakeShared<FJsonValueString>(Tile));
+	}
+
+	// 创建 JSON 对象
+	TSharedPtr<FJsonObject> JsonObject = MakeShared<FJsonObject>();
+	JsonObject->SetArrayField(TEXT("SlowTiles"), JsonArray);
+
+	// 将 JSON 对象序列化为字符串
+	FString JsonString;
+	TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&JsonString);
+	if (FJsonSerializer::Serialize(JsonObject.ToSharedRef(), Writer)) {
+		// 将 JSON 字符串写入文件
+		if (FFileHelper::SaveStringToFile(JsonString, *JsonFileName)) {
+			UE_LOG(LogTemp, Log, TEXT("Successfully wrote slow tiles to %s"), *JsonFileName);
+		}
+		else {
+			UE_LOG(LogTemp, Error, TEXT("Failed to write slow tiles to %s"), *JsonFileName);
+		}
+	}
+	else {
+		UE_LOG(LogTemp, Error, TEXT("Failed to serialize slow tiles to JSON"));
+	}
+}
+
+void ACesium3DTileset::ReadSlowTilesFromJson() {
+	if (!IsHoldSlowTileAndBeginPlay())
+	{
+		return;
+	}
+
+  msetNeedSetSlow.Empty();
+
+	// 获取项目目录
+	FString ProjectDir = FPaths::ProjectDir();
+	FString JsonFileName = ProjectDir / (Url + TEXT("_slowTiles.json"));
+
+	// 读取 JSON 文件内容
+	FString JsonString;
+	if (FFileHelper::LoadFileToString(JsonString, *JsonFileName)) {
+		// 解析 JSON 字符串
+		TSharedPtr<FJsonObject> JsonObject;
+		TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(JsonString);
+		if (FJsonSerializer::Deserialize(Reader, JsonObject) && JsonObject.IsValid()) {
+			// 清空 msetSetSlows 并填充新数据
+			const TArray<TSharedPtr<FJsonValue>>* JsonArray;
+			if (JsonObject->TryGetArrayField(TEXT("SlowTiles"), JsonArray)) {
+				for (const TSharedPtr<FJsonValue>& Value : *JsonArray) {
+          AddSlowTileThread(Value->AsString());
+				}
+				UE_LOG(LogTemp, Log, TEXT("Successfully read slow tiles from %s"), *JsonFileName);
+			}
+			else {
+				UE_LOG(LogTemp, Warning, TEXT("No 'SlowTiles' field found in %s"), *JsonFileName);
+			}
+		}
+		else {
+			UE_LOG(LogTemp, Error, TEXT("Failed to parse JSON from %s"), *JsonFileName);
+		}
+	}
+	else {
+		UE_LOG(LogTemp, Warning, TEXT("Failed to read JSON file: %s"), *JsonFileName);
+	}
+}
+
+bool ACesium3DTileset::IsHoldSlowTileAndBeginPlay()
+{
+  if (mbBeginPlay && HoldSlowTile)
+  {
+    return true;
+  }
+
+  return false;
+}
+
+
+void ACesium3DTileset::AddSlowTileThread(const FString& tile)
+{
+  FString strPath = tile;
+	FPaths::MakePathRelativeTo(strPath, *Url);
+  strPath = strPath.Replace(TEXT("\\"), TEXT("/"));
+
+	// 添加到 msetNeedSetSlow
+	std::lock_guard<std::mutex> lock(mmutexSlowTile);
+	msetNeedSetSlow.Add(strPath);
+}
+
+
+void ACesium3DTileset::GetSlowTileGame(TSet<FString>& setTiles)
+{
+	if (!IsHoldSlowTileAndBeginPlay())
+	{
+		return;
+	}
+
+	std::lock_guard<std::mutex> lock(mmutexSlowTile);
+  setTiles = msetNeedSetSlow;
+}
+
+void ACesium3DTileset::TagSlowTile()
+{
+  if (!IsHoldSlowTileAndBeginPlay())
+  {
+    return;
+  }
+
+  if (!_pTileset)
+  {
+    return;
+  }
+
+  TSet<FString> setNeedSlows;
+  GetSlowTileGame(setNeedSlows);
+
+  TSet<FString> setNewNeed;
+  for (auto item : setNeedSlows)
+  {
+    if (!msetSetSlows.Contains(item))
+    {
+      setNewNeed.Add(item);
+		}
+  }
+
+	_pTileset->forEachLoadedTile([setNewNeed, this](const Cesium3DTilesSelection::Tile& tile) {
+    const std::string* pTileId = std::get_if<std::string>(&tile.getTileID());
+    if (pTileId)
+    {
+      FString strTileID = UTF8_TO_TCHAR(pTileId->c_str());
+      if (setNewNeed.Contains(strTileID))
+      {
+				int64_t size = tile.computeByteSize();
+        if (size > 0)
+        {
+					tile.setSlowLoad(true);
+          mnMinNeedCacheSize += size;
+          if (MaximumCachedBytes < mnMinNeedCacheSize)
+          {
+						MaximumCachedBytes = mnMinNeedCacheSize + size;
+          }
+
+					msetSetSlows.Add(strTileID);
+        }
+      }
+    }
+	});
+}
+
+void ACesium3DTileset::CreateTileset(Cesium3DTilesSelection::TilesetExternals& externals, const Cesium3DTilesSelection::TilesetOptions& options)
+{
+ switch (this->TilesetSource) {
+  case ETilesetSource::FromEllipsoid:
+    UE_LOG(LogCesium, Log, TEXT("Loading tileset from ellipsoid"));
+    this->_pTileset = TUniquePtr<Cesium3DTilesSelection::Tileset>(
+        Cesium3DTilesSelection::EllipsoidTilesetLoader::createTileset(
+            externals,
+            options)
+            .release());
+    break;
+  case ETilesetSource::FromUrl:
+    UE_LOG(LogCesium, Log, TEXT("Loading tileset from URL %s"), *this->Url);
+    this->_pTileset = MakeUnique<Cesium3DTilesSelection::Tileset>(
+        externals,
+        TCHAR_TO_UTF8(*this->Url),
+        options);
+    break;
+  case ETilesetSource::FromCesiumIon:
+    UE_LOG(
+        LogCesium,
+        Log,
+        TEXT("Loading tileset for asset ID %lld"),
+        this->IonAssetID);
+    FString token = this->IonAccessToken.IsEmpty()
+                        ? this->CesiumIonServer->DefaultIonAccessToken
+                        : this->IonAccessToken;
+
+#if WITH_EDITOR
+		this->CesiumIonServer->ResolveApiUrl();
+#endif
+
+		std::string ionAssetEndpointUrl =
+			TCHAR_TO_UTF8(*this->CesiumIonServer->ApiUrl);
+
+		if (!ionAssetEndpointUrl.empty()) {
+			// Make sure the URL ends with a slash
+			if (!ionAssetEndpointUrl.empty() && *ionAssetEndpointUrl.rbegin() != '/')
+				ionAssetEndpointUrl += '/';
+
+			this->_pTileset = MakeUnique<Cesium3DTilesSelection::Tileset>(
+				externals,
+				static_cast<int64_t>(this->IonAssetID),
+				TCHAR_TO_UTF8(*token),
+				options,
+				ionAssetEndpointUrl);
+		}
+		break;
+ }
+}
+
+void ACesium3DTileset::CreateTilesetDas(Cesium3DTilesSelection::TilesetExternals& externals, const Cesium3DTilesSelection::TilesetOptions& options, const Cesium3DTilesSelection::DasTilesetExtra& dasExtra)
+{
+	UE_LOG(LogCesium, Log, TEXT("Loading tileset from URL %s with DasExtra"), *this->Url);
+	this->_pTileset = MakeUnique<Cesium3DTilesSelection::Tileset>(
+		externals,
+		TCHAR_TO_UTF8(*this->Url),
+		options,
+		dasExtra);
+}
+
+#pragma endregion

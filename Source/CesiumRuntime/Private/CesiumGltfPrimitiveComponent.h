@@ -14,8 +14,10 @@
  * from triangles.
  */
 UCLASS()
-class UCesiumGltfPrimitiveComponent : public UStaticMeshComponent,
+#pragma region das
+class CESIUMRUNTIME_API UCesiumGltfPrimitiveComponent : public UStaticMeshComponent,
                                       public ICesiumPrimitive {
+#pragma endregion
   GENERATED_BODY()
 
 public:

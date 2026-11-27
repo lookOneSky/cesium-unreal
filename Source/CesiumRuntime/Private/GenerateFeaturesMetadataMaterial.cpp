@@ -1,6 +1,9 @@
 // Copyright 2020-2026 CesiumGS, Inc. and Contributors
 
 #include "GenerateFeaturesMetadataMaterial.h"
+#pragma region das
+#include "FExpressionInputIterator.h"
+#pragma endregion
 
 #include "CesiumFeaturesMetadataDescription.h"
 #include "EncodedFeaturesMetadata.h"

@@ -345,8 +345,10 @@ bool RunMultipleQueryTest(
         staticMeshActor->GetStaticMeshComponent()->SetStaticMesh(testMesh);
         staticMeshActor->SetActorLocation(unrealWorldPosition);
         staticMeshActor->SetActorScale3D(FVector(7, 7, 7));
+#pragma region das
         staticMeshActor->SetActorLabel(
-            FString::Printf(TEXT("Hit %d"), queryIndex));
+            FString::Printf(TEXT("Hit %zu"), queryIndex));
+#pragma endregion
         staticMeshActor->SetFolderPath("/QueryResults");
         queryObject.creationMeshActor = staticMeshActor;
       }
@@ -358,8 +360,10 @@ bool RunMultipleQueryTest(
         staticMeshActor->GetStaticMeshComponent()->SetStaticMesh(testMesh);
         staticMeshActor->SetActorLocation(unrealWorldPosition);
         staticMeshActor->SetActorScale3D(FVector(7, 7, 7));
+#pragma region das
         staticMeshActor->SetActorLabel(
-            FString::Printf(TEXT("Hit %d"), queryIndex));
+            FString::Printf(TEXT("Hit %zu"), queryIndex));
+#pragma endregion
         staticMeshActor->SetFolderPath("/QueryResults");
         queryObject.playMeshActor = staticMeshActor;
       }

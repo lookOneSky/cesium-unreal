@@ -228,6 +228,9 @@ FTextureRHIRef createAsyncTextureAndWait(
     ETextureCreateFlags Flags,
     void** InitialMipData,
     uint32 NumInitialMips) {
+#pragma region das
+  TRACE_CPUPROFILER_EVENT_SCOPE(createAsyncTextureAndWait);
+#pragma endregion
   FGraphEventRef CompletionEvent;
 
   FTextureRHIRef result = RHIAsyncCreateTexture2D(
@@ -239,7 +242,11 @@ FTextureRHIRef createAsyncTextureAndWait(
       ERHIAccess::Unknown,
       InitialMipData,
       NumInitialMips,
+#pragma region das
+#if ENGINE_VERSION_5_4_OR_HIGHER
       TEXT("CesiumTexture"),
+#endif
+#pragma endregion
       CompletionEvent);
 
   if (CompletionEvent) {
@@ -346,12 +353,14 @@ void FCesiumTextureResourceDeleter::operator()(FCesiumTextureResource* p) {
           imageCesium,
           overridePixelFormat);
   if (!maybePixelFormat) {
+#pragma region das
     UE_LOG(
         LogCesium,
         Warning,
         TEXT(
             "Image cannot be created because it has an unsupported compressed pixel format (%d)."),
-        imageCesium.compressedPixelFormat);
+        static_cast<int32>(imageCesium.compressedPixelFormat));
+#pragma endregion
     return nullptr;
   }
 

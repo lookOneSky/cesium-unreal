@@ -21,6 +21,14 @@ THIRD_PARTY_INCLUDES_START
 #include <glm/mat4x4.hpp>
 THIRD_PARTY_INCLUDES_END
 
+#pragma region das
+THIRD_PARTY_INCLUDES_START
+#include "CesiumUtility/Uri.h"
+THIRD_PARTY_INCLUDES_END
+#include "DasCesium/GltfCreateProcessBase.h"
+#pragma endregion
+
+
 UnrealPrepareRendererResources::UnrealPrepareRendererResources(
     ACesium3DTileset* pActor)
     : _pActor(pActor) {}
@@ -44,6 +52,11 @@ UnrealPrepareRendererResources::prepareInLoadThread(
 
   options.ignoreKhrMaterialsUnlit = this->_pActor->GetIgnoreKhrMaterialsUnlit();
 
+#pragma region das
+  options.allowMeshCPUAccess = this->_pActor->GetAllowMeshCPUAccess();
+  options.ignoreTilesetGltfUpAxis = this->_pActor->GetIgnoreTilesetGltfUpAxis();
+#pragma endregion
+
   options.pFeaturesMetadata = this->_pActor->_pFeaturesMetadataComponent;
 
   PRAGMA_DISABLE_DEPRECATION_WARNINGS
@@ -57,14 +70,87 @@ UnrealPrepareRendererResources::prepareInLoadThread(
     options.pVoxelOptions = &this->_pActor->_pVoxelRendererComponent->Options;
   }
 
-  const CesiumGeospatial::Ellipsoid& ellipsoid = tileLoadResult.ellipsoid;
+#pragma region das
+  const CesiumGeospatial::Ellipsoid ellipsoid = options.tileLoadResult.ellipsoid;
+#pragma endregion
 
+#pragma region das
+  CesiumGltf::Model& model = *options.pModel;
+  std::string name = "glTF";
+  const auto urlIt = model.extras.find("Cesium3DTiles_TileUrl");
+  FString strTileID;
+  if (urlIt != model.extras.end())
+  {
+    name = urlIt->second.getStringOrDefault("glTF");
+    std::string nameCh = CesiumUtility::Uri::uriPathToNativePath(name);
+    strTileID = UTF8_TO_TCHAR(nameCh.c_str());
+
+#ifdef SHOW_3DTILES_LOAD_TIME
+    FString strFileName = FPaths::GetCleanFilename(strTileID);
+    {
+      std::lock_guard<std::mutex> lock(_pActor->mmutex);
+
+      if (this->_pActor->mmapTile2TimeBeignLoad.Contains(strFileName)) {
+        float fTimeSpan = (FDateTime::Now() -
+                           this->_pActor->mmapTile2TimeBeignLoad[strFileName])
+                .GetTotalMilliseconds();
+
+        if (fTimeSpan > 10000)
+        {
+          int a = 0;
+          a++;
+        }
+
+        UE_LOG(
+            LogCesium,
+            Log,
+            TEXT("prepareInLoadThread: %s, time span %f"),
+            *FString(strFileName),
+            fTimeSpan);
+        _pActor->mmapTile2TimeBeignLoad.Remove(strFileName);
+
+      } else {
+        int a = 0;
+        a++;
+      }
+    }
+
+		{
+			std::lock_guard<std::mutex> lock(_pActor->mmutex);
+			this->_pActor->mmapTile2LoadFinish.Add(strFileName, FDateTime::Now());
+		}
+#endif
+	}
+
+	FDateTime timeBefore = FDateTime::Now();
+
+  //add Das
+  GltfCreateProcessBase* pProcess = this->_pActor->CreateGltfCreateProcess(options.tileLoadResult);
+  // 设置包围盒到GltfCreateProcessBase
+  if (pProcess)
+  {
+    pProcess->SetBoundingVolume(options.tileLoadResult.tileBoundingVolume);
+  }
+#pragma endregion
+
+#pragma region das
   CesiumAsync::Future<UCesiumGltfComponent::CreateOffGameThreadResult>
-      pHalfFuture = UCesiumGltfComponent::CreateOffGameThread(
-          asyncSystem,
-          transform,
-          std::move(options),
-          ellipsoid);
+		pHalfFuture = UCesiumGltfComponent::CreateOffGameThread(
+			asyncSystem,
+			transform,
+			std::move(options),
+			ellipsoid,
+			pProcess
+      );
+#pragma endregion
+
+#pragma region das
+	float fTimeSpan = (FDateTime::Now() - timeBefore).GetTotalMilliseconds();
+	if (fTimeSpan > _pActor->mnMillSecondSlow)
+	{
+		_pActor->AddSlowTileThread(strTileID);
+	}
+#pragma endregion
 
   return MoveTemp(pHalfFuture)
       .thenImmediately(
@@ -100,6 +186,9 @@ void UnrealPrepareRendererResources::free(
     Cesium3DTilesSelection::Tile& tile,
     void* pLoadThreadResult,
     void* pMainThreadResult) noexcept {
+#pragma region das
+	TRACE_CPUPROFILER_EVENT_SCOPE(UnrealPrepareRendererResources::free);
+#pragma endregion
   if (pLoadThreadResult) {
     UCesiumGltfComponent::HalfConstructed* pHalf =
         reinterpret_cast<UCesiumGltfComponent::HalfConstructed*>(

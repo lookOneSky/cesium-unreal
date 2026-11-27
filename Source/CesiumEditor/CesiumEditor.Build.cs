@@ -71,7 +71,18 @@ public class CesiumEditor : ModuleRules
 
         string libPath = useDebug ? libPathDebug : libPathRelease;
 
-        string[] allLibs = Directory.Exists(libPath) ? Directory.GetFiles(libPath, libSearchPattern) : new string[0];
+#region das
+        string[] allLibs = Directory.Exists(libPath)
+            ? Directory.GetFiles(libPath, libSearchPattern)
+                .Where(libraryPath =>
+                {
+                    string libraryName = Path.GetFileNameWithoutExtension(libraryPath);
+                    return !libraryName.Equals("libcrypto", StringComparison.OrdinalIgnoreCase) &&
+                           !libraryName.Equals("libssl", StringComparison.OrdinalIgnoreCase);
+                })
+                .ToArray()
+            : new string[0];
+#endregion
 
         PublicAdditionalLibraries.AddRange(allLibs);
 
@@ -129,7 +140,13 @@ public class CesiumEditor : ModuleRules
 #if UE_5_7_OR_LATER
         IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_7;
 #else
+#region das
+#if UE_5_5_OR_LATER
         IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_5;
+#else
+        IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_2;
+#endif
+#endregion
 #endif
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         CppStandard = CppStandardVersion.Cpp20;

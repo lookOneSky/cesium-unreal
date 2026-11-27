@@ -71,9 +71,23 @@ public class CesiumRuntime : ModuleRules
             }
         }
 
+#region das
+        useDebug = false;
+#endregion
         string libPath = useDebug ? libPathDebug : libPathRelease;
 
-        string[] allLibs = Directory.Exists(libPath) ? Directory.GetFiles(libPath, libSearchPattern) : new string[0];
+#region das
+        string[] allLibs = Directory.Exists(libPath)
+            ? Directory.GetFiles(libPath, libSearchPattern)
+                .Where(libraryPath =>
+                {
+                    string libraryName = Path.GetFileNameWithoutExtension(libraryPath);
+                    return !libraryName.Equals("libcrypto", StringComparison.OrdinalIgnoreCase) &&
+                           !libraryName.Equals("libssl", StringComparison.OrdinalIgnoreCase);
+                })
+                .ToArray()
+            : new string[0];
+#endregion
 
         PublicAdditionalLibraries.AddRange(allLibs);
         // On Linux, cpp-httplib uses getaddrinfo_a, which is in the anl library.
@@ -111,10 +125,13 @@ public class CesiumRuntime : ModuleRules
         // TinyXML2 is provided on Linux and Windows so use it,
         // instead of the vcpkg version, to prevent conflicts with other
         // plugins that link with the Unreal version.
-        if (Target.Platform == UnrealTargetPlatform.Linux || Target.Platform == UnrealTargetPlatform.Win64)
+#region das
+        if ((Target.Platform == UnrealTargetPlatform.Linux || Target.Platform == UnrealTargetPlatform.Win64) &&
+            Directory.Exists(Path.Combine(EngineDirectory, "Source/ThirdParty/TinyXML2")))
         {
             PublicDependencyModuleNames.Add("TinyXML2");
         }
+#endregion
 
         // Use UE's MikkTSpace on most platforms, except Android and iOS.
         // On those platforms, UE's isn't available, so we use our own.
@@ -138,6 +155,9 @@ public class CesiumRuntime : ModuleRules
                 "TIDY_STATIC",
                 "URI_STATIC_BUILD",
                 "SWL_VARIANT_NO_CONSTEXPR_EMPLACE",
+#region das
+                "SUPPORT_OLD_VERSION",
+#endregion
                 // Define to record the state of every tile, every frame, to a SQLite database.
                 // The database will be found in [Project Dir]/Saved/CesiumDebugTileStateDatabase.
                 // "CESIUM_DEBUG_TILE_STATES",
@@ -169,7 +189,13 @@ public class CesiumRuntime : ModuleRules
         IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_7;
         CppCompileWarningSettings.ShadowVariableWarningLevel = WarningLevel.Off;
 #else
+#region das
+#if UE_5_5_OR_LATER
         IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_5;
+#else
+        IncludeOrderVersion = EngineIncludeOrderVersion.Unreal5_2;
+#endif
+#endregion
         ShadowVariableWarningLevel = WarningLevel.Off;
 #endif
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;

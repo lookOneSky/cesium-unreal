@@ -61,11 +61,15 @@ void waitForNextFrame(
 }
 
 FName getUniqueTag(AActor* pActor) {
-  return FName(FString::Printf(TEXT("%lld"), pActor));
+#pragma region das
+  return FName(FString::Printf(TEXT("%p"), pActor));
+#pragma endregion
 }
 
 FName getUniqueTag(UActorComponent* pComponent) {
-  return FName(FString::Printf(TEXT("%lld"), pComponent));
+#pragma region das
+  return FName(FString::Printf(TEXT("%p"), pComponent));
+#pragma endregion
 }
 
 #if WITH_EDITOR

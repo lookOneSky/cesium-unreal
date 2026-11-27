@@ -59,6 +59,13 @@ struct CreateModelOptions {
    * Options for loading voxel primitives in the tileset, if present.
    */
   const CreateVoxelOptions* pVoxelOptions = nullptr;
+#pragma region das
+  /**
+   * 是否让生成的瓦块Mesh保留CPU可访问的顶点/索引数据
+   */
+  bool allowMeshCPUAccess = false;
+  bool ignoreTilesetGltfUpAxis = false;
+#pragma endregion
 
   Cesium3DTilesSelection::TileLoadResult tileLoadResult;
 
@@ -76,6 +83,10 @@ public:
         createPhysicsMeshes(other.createPhysicsMeshes),
         ignoreKhrMaterialsUnlit(other.ignoreKhrMaterialsUnlit),
         pVoxelOptions(other.pVoxelOptions),
+#pragma region das
+        allowMeshCPUAccess(other.allowMeshCPUAccess),
+        ignoreTilesetGltfUpAxis(other.ignoreTilesetGltfUpAxis),
+#pragma endregion
         tileLoadResult(std::move(other.tileLoadResult)) {
     pModel = std::get_if<CesiumGltf::Model>(&this->tileLoadResult.contentKind);
   }

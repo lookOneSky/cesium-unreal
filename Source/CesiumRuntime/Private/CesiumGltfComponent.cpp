@@ -80,6 +80,17 @@ THIRD_PARTY_INCLUDES_START
 #include <type_traits>
 THIRD_PARTY_INCLUDES_END
 
+#pragma region das
+THIRD_PARTY_INCLUDES_START
+#include "CesiumUtility/Uri.h"
+THIRD_PARTY_INCLUDES_END
+#include "DasCesium/GltfCreateProcessBase.h"
+#include "CesiumEllipsoid.h"
+#include "CesiumGeoreference.h"
+#include "Components/BoxComponent.h"
+#pragma endregion
+
+
 #if WITH_EDITOR
 #include "ScopedTransaction.h"
 #endif
@@ -94,7 +105,11 @@ using namespace LoadGltfResult;
 // - Press delete to try to delete it
 // Note that the console gives an error, but also tells you the url associated
 // with it
-#define DEBUG_GLTF_ASSET_NAMES 0
+
+#pragma region das
+#define DEBUG_GLTF_ASSET_NAMES 1
+#pragma endregion
+
 
 static uint32_t nextMaterialId = 0;
 
@@ -102,7 +117,40 @@ namespace {
 class HalfConstructedReal : public UCesiumGltfComponent::HalfConstructed {
 public:
   LoadedModelResult loadModelResult{};
+#pragma region das
+  TSharedPtr<GltfCreateProcessBase, ESPMode::ThreadSafe> pGltfCreatePtr; // Gltf创建过程的扩展指针
+#pragma endregion
 };
+#pragma region das
+glm::dmat4 createBoxToTilesetTransform(
+    const CesiumGeometry::OrientedBoundingBox& boundingBox) {
+  const glm::dmat3& halfAxes = boundingBox.getHalfAxes();
+  return glm::dmat4(
+      glm::dvec4(halfAxes[0], 0.0),
+      glm::dvec4(halfAxes[1], 0.0),
+      glm::dvec4(halfAxes[2], 0.0),
+      glm::dvec4(boundingBox.getCenter(), 1.0));
+}
+#pragma endregion
+
+#pragma region das
+void setRelativeTransformWithoutWarnings(
+    USceneComponent* pComponent,
+    const FTransform& transform) {
+  if (pComponent->Mobility == EComponentMobility::Movable) {
+    pComponent->SetRelativeTransform(
+        transform,
+        false,
+        nullptr,
+        ETeleportType::TeleportPhysics);
+  } else {
+    pComponent->SetRelativeTransform_Direct(transform);
+    pComponent->UpdateComponentToWorld();
+    pComponent->MarkRenderTransformDirty();
+  }
+}
+
+#pragma endregion
 } // namespace
 
 template <class... T> struct IsAccessorView;
@@ -851,12 +899,14 @@ static TUniquePtr<CesiumTextureUtility::LoadedTextureResult> loadTexture(
   if (!gltfTextureInfo || gltfTextureInfo.value().index < 0 ||
       gltfTextureInfo.value().index >= model.textures.size()) {
     if (gltfTextureInfo && gltfTextureInfo.value().index >= 0) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Warning,
-          TEXT("Texture index must be less than %d, but is %d"),
+          TEXT("Texture index must be less than %zu, but is %d"),
           model.textures.size(),
           gltfTextureInfo.value().index);
+#pragma endregion
     }
     return nullptr;
   }
@@ -1291,7 +1341,15 @@ static void loadPrimitive(
     const CesiumGltf::Accessor& positionAccessor,
     const CesiumGltf::AccessorView<FVector3f>& positionView,
     const TIndexAccessor& indicesView,
-    const CesiumGeospatial::Ellipsoid& ellipsoid) {
+#pragma region das
+    const CesiumGeospatial::Ellipsoid& ellipsoid,
+    GltfCreateProcessBase* pProcess) {
+
+  if (pProcess && pProcess->IsOnQuickFinish())
+  {
+    return;
+  }
+#pragma endregion
 
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::loadPrimitive<T>)
 
@@ -1491,7 +1549,10 @@ static void loadPrimitive(
 
   FPositionVertexBuffer& positionBuffer =
       LODResources.VertexBuffers.PositionVertexBuffer;
-  positionBuffer.Init(numVertices, false);
+#pragma region das
+  const bool bNeedsCPUAccess = options.pMeshOptions->pNodeOptions->pModelOptions->allowMeshCPUAccess;
+  positionBuffer.Init(numVertices, bNeedsCPUAccess);
+#pragma endregion
 
   {
     // Note: scaling from glTF vertices to Unreal's must match
@@ -1525,7 +1586,9 @@ static void loadPrimitive(
       CesiumGltf::VertexAttributeSemantics::COLOR_n[0]);
   if (colorAccessorIt != primitive.attributes.end()) {
     TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::CopyVertexColors)
-    LODResources.VertexBuffers.ColorVertexBuffer.Init(numVertices, false);
+#pragma region das
+    LODResources.VertexBuffers.ColorVertexBuffer.Init(numVertices, bNeedsCPUAccess);
+#pragma endregion
     LODResources.bHasColorVertexData = createAccessorView(
         model,
         colorAccessorIt->second,
@@ -1586,7 +1649,9 @@ static void loadPrimitive(
   // metadata because integer feature IDs can and will lose meaningful
   // precision when using 16-bit floats.
   vertexBuffer.SetUseFullPrecisionUVs(true);
-  vertexBuffer.Init(numVertices, numberOfTextureCoordinates, false);
+#pragma region das
+  vertexBuffer.Init(numVertices, numberOfTextureCoordinates, bNeedsCPUAccess);
+#pragma endregion
 
   {
     TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::loadTextures)
@@ -1604,6 +1669,17 @@ static void loadPrimitive(
         loadTexture(model, material.emissiveTexture, true);
   }
 
+#pragma region das
+  TArray<FStaticMeshBuildVertex> aCustomVertices;
+  bool bCustomVertices = false;
+  if (pProcess)
+  {
+    pProcess->CopyPrimitiveVertices(LODResources, aCustomVertices, false);
+    bCustomVertices = pProcess->customPrimitiveVertexOffGameThread(aCustomVertices, texCoordMap, indices, primitiveResult, options, duplicateVertices);
+  }
+  if (!bCustomVertices)
+  {
+#pragma endregion
   populateUnrealTexCoords(
       model,
       primitive,
@@ -1612,6 +1688,15 @@ static void loadPrimitive(
       indices,
       duplicateVertices,
       primitiveResult);
+#pragma region das
+  }
+  else
+  {
+    numberOfTextureCoordinates = FMath::Clamp<uint32>(texCoordMap.size(), 1, MAX_STATIC_TEXCOORDS);
+    pProcess->ApplyPrimitiveVertices(LODResources, aCustomVertices, numberOfTextureCoordinates, bNeedsCPUAccess);
+    numVertices = aCustomVertices.Num();
+  }
+#pragma endregion
 
   // TangentX: Tangent
   // TangentY: Bi-tangent
@@ -1677,6 +1762,18 @@ static void loadPrimitive(
     }
   }
 
+#pragma region das
+  if (pProcess)
+  {
+    std::optional<int> nNumUVNew;
+    pProcess->CopyPrimitiveVertices(LODResources, aCustomVertices);
+    pProcess->UpdatePrimitiveVertexOffGameThread(primitiveResult, nNumUVNew, transform * yInvertMatrix * CesiumPrimitiveData::positionScaleMatrix, options, aCustomVertices, indices, normalAccessor, duplicateVertices);
+    numberOfTextureCoordinates = FMath::Clamp<uint32>(nNumUVNew.value_or(numberOfTextureCoordinates), 1, MAX_STATIC_TEXCOORDS);
+    pProcess->ApplyPrimitiveVertices(LODResources, aCustomVertices, numberOfTextureCoordinates, bNeedsCPUAccess);
+    numVertices = aCustomVertices.Num();
+  }
+#pragma endregion
+
   if (needsTangents && !hasTangents) {
     // Use mikktspace to calculate the tangents.
     // Note that this assumes normals and UVs are already populated.
@@ -1704,6 +1801,9 @@ static void loadPrimitive(
 
   {
     TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::SetIndices)
+#pragma region das
+    LODResources.IndexBuffer.TrySetAllowCPUAccess(bNeedsCPUAccess);
+#pragma endregion
     LODResources.IndexBuffer.SetIndices(
         indices,
         numVertices >= std::numeric_limits<uint16>::max()
@@ -1715,15 +1815,35 @@ static void loadPrimitive(
   LODResources.bHasReversedIndices = false;
   LODResources.bHasReversedDepthOnlyIndices = false;
 
+#pragma region das
+#if ENGINE_VERSION_5_5_OR_HIGHER
+#pragma endregion
   if (isTriangles) {
     // This is required in order to avoid a crash when ray-tracing is enabled.
     pRenderData->InitializeRayTracingRepresentationFromRenderingLODs();
   }
+#pragma region das
+#endif
+#pragma endregion
+
+#pragma region das
+  //从RenderData加载图元顶点数据的接口
+  if (pProcess)
+  {
+    pProcess->CopyPrimitiveVertices(LODResources, aCustomVertices);
+    pProcess->LoadExPrimitiveFromRenderData(
+      primitiveResult, transform, options, aCustomVertices, indices, normalAccessor, duplicateVertices);
+  }
+#pragma endregion
 
   primitiveResult.meshIndex = options.pMeshOptions->meshIndex;
   primitiveResult.primitiveIndex = options.primitiveIndex;
   primitiveResult.pRenderData = std::move(pRenderData);
   primitiveResult.pCollisionMesh = nullptr;
+#pragma region das
+  primitiveResult.bAllowCPUAccess = bNeedsCPUAccess;
+  primitiveResult.primitiveMode = primitive.mode;
+#pragma endregion
   primitiveResult.transform =
       transform * yInvertMatrix * CesiumPrimitiveData::positionScaleMatrix;
 
@@ -1765,7 +1885,10 @@ static void loadIndexedPrimitive(
     const CreatePrimitiveOptions& options,
     const CesiumGltf::Accessor& positionAccessor,
     const CesiumGltf::AccessorView<FVector3f>& positionView,
-    const CesiumGeospatial::Ellipsoid& ellipsoid) {
+#pragma region das
+    const CesiumGeospatial::Ellipsoid& ellipsoid,
+    GltfCreateProcessBase* pProcess) {
+#pragma endregion
   const CesiumGltf::Model& model =
       *options.pMeshOptions->pNodeOptions->pModelOptions->pModel;
   const CesiumGltf::MeshPrimitive& primitive =
@@ -1784,7 +1907,10 @@ static void loadIndexedPrimitive(
         positionAccessor,
         positionView,
         indexAccessor,
-        ellipsoid);
+#pragma region das
+        ellipsoid,
+        pProcess);
+#pragma endregion
     primitiveResult.IndexAccessor = indexAccessor;
   } else if (
       indexAccessorGltf.componentType ==
@@ -1797,7 +1923,10 @@ static void loadIndexedPrimitive(
         positionAccessor,
         positionView,
         indexAccessor,
-        ellipsoid);
+#pragma region das
+        ellipsoid,
+        pProcess);
+#pragma endregion
     primitiveResult.IndexAccessor = indexAccessor;
   } else if (
       indexAccessorGltf.componentType ==
@@ -1810,7 +1939,10 @@ static void loadIndexedPrimitive(
         positionAccessor,
         positionView,
         indexAccessor,
-        ellipsoid);
+#pragma region das
+        ellipsoid,
+        pProcess);
+#pragma endregion
     primitiveResult.IndexAccessor = indexAccessor;
   } else {
     UE_LOG(
@@ -1996,7 +2128,10 @@ static void loadPrimitive(
     LoadedPrimitiveResult& result,
     const glm::dmat4x4& transform,
     const CreatePrimitiveOptions& options,
-    const CesiumGeospatial::Ellipsoid& ellipsoid) {
+#pragma region das
+    const CesiumGeospatial::Ellipsoid& ellipsoid,
+    GltfCreateProcessBase* pProcess) {
+#pragma endregion
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::loadPrimitive)
 
   const CesiumGltf::Model& model =
@@ -2054,7 +2189,10 @@ static void loadPrimitive(
         *pPositionAccessor,
         positionView,
         syntheticIndexBuffer,
-        ellipsoid);
+#pragma region das
+        ellipsoid,
+        pProcess);
+#pragma endregion
   } else {
     loadIndexedPrimitive(
         result,
@@ -2062,7 +2200,10 @@ static void loadPrimitive(
         options,
         *pPositionAccessor,
         positionView,
-        ellipsoid);
+#pragma region das
+        ellipsoid,
+        pProcess);
+#pragma endregion
   }
   result.PositionAccessor = std::move(positionView);
 }
@@ -2071,7 +2212,10 @@ static void loadMesh(
     std::optional<LoadedMeshResult>& result,
     const glm::dmat4x4& transform,
     CreateMeshOptions& options,
-    const CesiumGeospatial::Ellipsoid& ellipsoid) {
+#pragma region das
+    const CesiumGeospatial::Ellipsoid& ellipsoid,
+    GltfCreateProcessBase* pProcess) {
+#pragma endregion
 
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::loadMesh)
 
@@ -2083,7 +2227,10 @@ static void loadMesh(
   for (size_t i = 0; i < mesh.primitives.size(); i++) {
     CreatePrimitiveOptions primitiveOptions = {&options, &*result, i};
     auto& primitiveResult = result->primitiveResults.emplace_back();
-    loadPrimitive(primitiveResult, transform, primitiveOptions, ellipsoid);
+#pragma region das
+    loadPrimitive(primitiveResult, transform, primitiveOptions, ellipsoid,
+        pProcess);
+#pragma endregion
 
     // if it doesn't have render data, then it can't be loaded
     if (!primitiveResult.HasRenderableData()) {
@@ -2140,12 +2287,14 @@ static void loadInstancingData(
     if (count == 0) {
       count = rotations->count;
     } else if (count != rotations->count) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Warning,
-          TEXT("instance rotation count %d not consistent with %d"),
-          rotations->count,
-          count);
+          TEXT("instance rotation count %lld not consistent with %lld"),
+          static_cast<int64>(rotations->count),
+          static_cast<int64>(count));
+#pragma endregion
       return;
     }
   }
@@ -2153,12 +2302,14 @@ static void loadInstancingData(
     if (count == 0) {
       count = scales->count;
     } else if (count != scales->count) {
+#pragma region das
       UE_LOG(
           LogCesium,
           Warning,
-          TEXT("instance scale count %d not consistent with %d"),
-          scales->count,
-          count);
+          TEXT("instance scale count %lld not consistent with %lld"),
+          static_cast<int64>(scales->count),
+          static_cast<int64>(count));
+#pragma endregion
       return;
     }
   }
@@ -2248,7 +2399,10 @@ static void loadNode(
     std::vector<LoadedNodeResult>& loadNodeResults,
     const glm::dmat4x4& transform,
     CreateNodeOptions& options,
-    const CesiumGeospatial::Ellipsoid& ellipsoid) {
+#pragma region das
+    const CesiumGeospatial::Ellipsoid& ellipsoid,
+    GltfCreateProcessBase* pProcess) {
+#pragma endregion
 
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::loadNode)
 
@@ -2321,6 +2475,13 @@ static void loadNode(
         nodeTransform * translation * glm::dmat4(rotationQuat) * scale;
   }
 
+#pragma region das
+  if (pProcess)
+  {
+    pProcess->loadNode(loadNodeResults, transform, nodeTransform, options);
+  }
+#pragma endregion
+
   int meshId = node.mesh;
   if (meshId >= 0 && meshId < model.meshes.size()) {
     if (const auto* pGpuInstancingExtension =
@@ -2333,7 +2494,10 @@ static void loadNode(
           node.getExtension<CesiumGltf::ExtensionExtInstanceFeatures>());
     }
     CreateMeshOptions meshOptions = {&options, &result, meshId};
-    loadMesh(result.meshResult, nodeTransform, meshOptions, ellipsoid);
+#pragma region das
+    loadMesh(result.meshResult, nodeTransform, meshOptions, ellipsoid,
+        pProcess);
+#pragma endregion
   }
 
   for (int childNodeId : node.children) {
@@ -2342,7 +2506,10 @@ static void loadNode(
           options.pModelOptions,
           options.pHalfConstructedModelResult,
           &model.nodes[childNodeId]};
-      loadNode(loadNodeResults, nodeTransform, childNodeOptions, ellipsoid);
+#pragma region das
+      loadNode(loadNodeResults, nodeTransform, childNodeOptions, ellipsoid,
+          pProcess);
+#pragma endregion
     }
   }
 }
@@ -2367,7 +2534,15 @@ namespace {
  */
 void applyGltfUpAxisTransform(
     const CesiumGltf::Model& model,
-    glm::dmat4x4& rootTransform) {
+#pragma region das
+    glm::dmat4x4& rootTransform,
+    bool bIgnoreTilesetGltfUpAxis) {
+  if (bIgnoreTilesetGltfUpAxis)
+  {
+    rootTransform *= CesiumGeometry::Transforms::Y_UP_TO_Z_UP;
+    return;
+  }
+#pragma endregion
 
   auto gltfUpAxisIt = model.extras.find("gltfUpAxis");
   if (gltfUpAxisIt == model.extras.end()) {
@@ -2386,11 +2561,13 @@ void applyGltfUpAxisTransform(
   } else if (gltfUpAxisValue == static_cast<int>(CesiumGeometry::Axis::Z)) {
     // No transform required
   } else {
+#pragma region das
     UE_LOG(
         LogCesium,
         Warning,
         TEXT("Ignoring unknown gltfUpAxis value: %d"),
         gltfUpAxisValue);
+#pragma endregion
   }
 }
 
@@ -2515,14 +2692,25 @@ loadModelAnyThreadPart(
     const CesiumAsync::AsyncSystem& asyncSystem,
     const glm::dmat4x4& transform,
     CreateModelOptions&& options,
-    const CesiumGeospatial::Ellipsoid& ellipsoid) {
+#pragma region das
+    const CesiumGeospatial::Ellipsoid& ellipsoid,
+    GltfCreateProcessBase* pProcess) {
+#pragma endregion
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::loadModelAnyThreadPart)
 
+#pragma region das
+  TSharedPtr<GltfCreateProcessBase, ESPMode::ThreadSafe> pCreateProcess(pProcess);
+#pragma endregion
   return CesiumGltfTextures::createInWorkerThread(asyncSystem, *options.pModel)
       .thenInWorkerThread(
-          [transform, ellipsoid, options = std::move(options)]() mutable
+#pragma region das
+          [transform, ellipsoid, options = std::move(options), pCreateProcess = MoveTemp(pCreateProcess)]() mutable
+#pragma endregion
           -> UCesiumGltfComponent::CreateOffGameThreadResult {
             auto pHalf = MakeUnique<HalfConstructedReal>();
+#pragma region das
+            GltfCreateProcessBase* pProcess = pCreateProcess.Get();
+#pragma endregion
 
             loadModelMetadata(pHalf->loadModelResult, options);
 
@@ -2540,8 +2728,11 @@ loadModelAnyThreadPart(
               rootTransform = CesiumGltfContent::GltfUtilities::applyRtcCenter(
                   model,
                   rootTransform);
-              applyGltfUpAxisTransform(model, rootTransform);
+#pragma region das
+              applyGltfUpAxisTransform(model, rootTransform, options.ignoreTilesetGltfUpAxis);
+#pragma endregion
             }
+
 
             if (model.scene >= 0 && model.scene < model.scenes.size()) {
               // Show the default scene
@@ -2555,7 +2746,10 @@ loadModelAnyThreadPart(
                     pHalf->loadModelResult.nodeResults,
                     rootTransform,
                     nodeOptions,
-                    ellipsoid);
+#pragma region das
+                    ellipsoid,
+                    pProcess);
+#pragma endregion
               }
             } else if (model.scenes.size() > 0) {
               // There's no default, so show the first scene
@@ -2569,7 +2763,10 @@ loadModelAnyThreadPart(
                     pHalf->loadModelResult.nodeResults,
                     rootTransform,
                     nodeOptions,
-                    ellipsoid);
+#pragma region das
+                    ellipsoid,
+                    pProcess);
+#pragma endregion
               }
             } else if (model.nodes.size() > 0) {
               // No scenes at all, use the first node as the root node.
@@ -2581,7 +2778,10 @@ loadModelAnyThreadPart(
                   pHalf->loadModelResult.nodeResults,
                   rootTransform,
                   nodeOptions,
-                  ellipsoid);
+#pragma region das
+                  ellipsoid,
+                  pProcess);
+#pragma endregion
             } else if (model.meshes.size() > 0) {
               // No nodes either, show all the meshes.
               for (size_t i = 0; i < model.meshes.size(); i++) {
@@ -2599,11 +2799,28 @@ loadModelAnyThreadPart(
                     dummyNodeResult.meshResult,
                     rootTransform,
                     meshOptions,
-                    ellipsoid);
+#pragma region das
+                    ellipsoid,
+                    pProcess);
+#pragma endregion
               }
             }
 
+#pragma region das
+            //加载内容扩展
+            if (pProcess)
+            {
+              pProcess->LoadModelOffGameThread(
+                  pHalf->loadModelResult,
+                  rootTransform,
+                  options);
+            }
+#pragma endregion
+
             UCesiumGltfComponent::CreateOffGameThreadResult result;
+#pragma region das
+            pHalf->pGltfCreatePtr = MoveTemp(pCreateProcess);
+#pragma endregion
             result.HalfConstructed = std::move(pHalf);
             result.TileLoadResult = std::move(options.tileLoadResult);
 
@@ -3239,7 +3456,10 @@ UMaterialInstanceDynamic* createPrimitiveMaterialInstance(
     ICesiumPrimitive* pCesiumPrimitive,
     const TMap<FString, FCesiumMetadataValue>& metadataStatistics,
     ICesium3DTilesetLifecycleEventReceiver* pLifecycleEventReceiver,
-    UObject* pBlueprintStyling) {
+#pragma region das
+    UObject* pBlueprintStyling,
+    GltfCreateProcessBase* pProcess) {
+#pragma endregion
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::SetupMaterial)
   const CesiumGltf::Material& material =
       model.getSafe(model.materials, loadResult.materialIndex);
@@ -3264,6 +3484,12 @@ UMaterialInstanceDynamic* createPrimitiveMaterialInstance(
           ? pUserDesignatedMaterialAsDynamic->Parent.Get()
           : pUserDesignatedMaterial;
 
+#pragma region das
+  if (pProcess)
+  {
+    pBaseMaterial = pProcess->SetBaseMaterial(pBaseMaterial, loadResult.primitiveMode);
+  }
+#pragma endregion
   UMaterialInstanceDynamic* pMaterial = nullptr;
   FName ImportedSlotName = createNewMaterialName();
   if (pLifecycleEventReceiver) {
@@ -3452,6 +3678,12 @@ UMaterialInstanceDynamic* createPrimitiveMaterialInstance(
 
   pMaterial->TwoSided = true;
 
+#pragma region das
+  if (pProcess)
+  {
+    pProcess->SetMaterialParameter(pMaterial, pCesiumData, loadResult, pGltf->GetTilesetActor().GetCesiumTilesetToUnrealRelativeWorldTransform());
+  }
+#pragma endregion
   // Extra material customizations
   if (pLifecycleEventReceiver) {
     pLifecycleEventReceiver->CustomizeMaterial(
@@ -3472,15 +3704,35 @@ struct ConstructedPrimitiveComponent {
 ConstructedPrimitiveComponent createPrimitiveComponent(
     CesiumGltf::Model& model,
     UCesiumGltfComponent* pGltf,
-    const LoadedPrimitiveResult& loadResult,
+#pragma region das
+    LoadedPrimitiveResult& loadResult,
+#pragma endregion
     int32_t primitiveMode,
     const FName& componentName,
     const Cesium3DTilesSelection::Tile& tile,
-    const ACesium3DTileset* pTilesetActor,
+#pragma region das
+    ACesium3DTileset* pTilesetActor,
+#pragma endregion
     const std::vector<FTransform>& instanceTransforms,
-    const TSharedPtr<FCesiumPrimitiveFeatures>& pInstanceFeatures) {
+#pragma region das
+    const TSharedPtr<FCesiumPrimitiveFeatures>& pInstanceFeatures,
+    GltfCreateProcessBase* pProcess = nullptr) {
+#pragma endregion
   ConstructedPrimitiveComponent result;
 
+#pragma region das
+  if (pProcess)
+  {
+    USceneComponent* pCustomComponent = pProcess->CreateRenderOnGameThread(model, pGltf, loadResult, pTilesetActor->GetCesiumTilesetToUnrealRelativeWorldTransform(), tile, pTilesetActor, componentName);
+    result.pAsMeshComponent = Cast<UStaticMeshComponent>(pCustomComponent);
+    result.pAsCesiumPrimitive = Cast<ICesiumPrimitive>(pCustomComponent);
+  }
+  if (result.pAsMeshComponent && result.pAsCesiumPrimitive)
+  {
+    // 后续共用官方组件属性与材质初始化流程。
+  }
+  else
+#pragma endregion
   if (instanceTransforms.size()) {
     auto* pInstancedComponent =
         NewObject<UCesiumGltfInstancedComponent>(pGltf, componentName);
@@ -3559,6 +3811,13 @@ ConstructedPrimitiveComponent createPrimitiveComponent(
   }
 
   if (pTilesetActor) {
+#pragma region das
+    if (pTilesetActor->GetForbidCastShadow())
+    {
+      result.pAsMeshComponent->SetCastShadow(false);
+      result.pAsMeshComponent->bCastDynamicShadow = false;
+    }
+#pragma endregion
     result.pAsMeshComponent->bReceivesDecals =
         pTilesetActor->GetReceiveDecals();
     result.pAsMeshComponent->RuntimeVirtualTextures =
@@ -3688,6 +3947,7 @@ void attachAndRegisterComponent(
   pMeshComponent->SetMobility(pGltf->Mobility);
   pMeshComponent->SetupAttachment(pGltf);
 
+
   {
     TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::RegisterComponent)
     pMeshComponent->RegisterComponent();
@@ -3703,7 +3963,10 @@ static void loadPrimitiveGameThreadPart(
     ACesium3DTileset* pTilesetActor,
     const std::vector<FTransform>& instanceTransforms,
     const TSharedPtr<FCesiumPrimitiveFeatures>& pInstanceFeatures,
-    const TMap<FString, FCesiumMetadataValue>& metadataStatistics) {
+#pragma region das
+    const TMap<FString, FCesiumMetadataValue>& metadataStatistics,
+    GltfCreateProcessBase* pProcess) {
+#pragma endregion
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::LoadPrimitive)
 
 #if DEBUG_GLTF_ASSET_NAMES
@@ -3724,7 +3987,10 @@ static void loadPrimitiveGameThreadPart(
       tile,
       pTilesetActor,
       instanceTransforms,
-      pInstanceFeatures);
+#pragma region das
+      pInstanceFeatures,
+      pProcess);
+#pragma endregion
 
   ICesiumPrimitive* pCesiumPrimitive = component.pAsCesiumPrimitive;
   buildPrimitiveData(
@@ -3745,6 +4011,9 @@ static void loadPrimitiveGameThreadPart(
       componentName,
       std::move(loadResult.pRenderData));
 
+#pragma region das
+  pStaticMesh->bAllowCPUAccess = loadResult.bAllowCPUAccess;
+#pragma endregion
   ICesium3DTilesetLifecycleEventReceiver* pLifecycleEventReceiver =
       pTilesetActor->GetLifecycleEventReceiver();
 
@@ -3763,7 +4032,10 @@ static void loadPrimitiveGameThreadPart(
           pCesiumPrimitive,
           metadataStatistics,
           pLifecycleEventReceiver,
-          pBlueprintStyling);
+#pragma region das
+          pBlueprintStyling,
+          pProcess);
+#pragma endregion
 
   pStaticMesh->AddMaterial(pMaterialForGltfPrimitive);
   pStaticMesh->SetLightingGuid();
@@ -3780,6 +4052,12 @@ static void loadPrimitiveGameThreadPart(
       pTilesetActor->GetEnableDoubleSidedCollisions(),
       pTilesetActor->GetCreateNavCollision());
 
+#pragma region das
+  if (pProcess)
+  {
+    pProcess->AttachToRenderOnGameThread(loadResult, pMeshComponent, tile, pStaticMesh, pTilesetActor->GetCesiumTilesetToUnrealRelativeWorldTransform());
+  }
+#pragma endregion
   attachAndRegisterComponent(pGltf, pMeshComponent);
 
   // Call the observer callback (if any) once all is done
@@ -3940,12 +4218,40 @@ UCesiumGltfComponent::CreateOffGameThread(
     const CesiumAsync::AsyncSystem& AsyncSystem,
     const glm::dmat4x4& Transform,
     CreateModelOptions&& Options,
-    const CesiumGeospatial::Ellipsoid& Ellipsoid) {
+#pragma region das
+    const CesiumGeospatial::Ellipsoid& Ellipsoid,
+    GltfCreateProcessBase* pProcess) {
+#pragma endregion
+
+#pragma region das
+  std::string name = "glTF";
+  const auto urlIt = Options.pModel->extras.find("Cesium3DTiles_TileUrl");
+  if (urlIt != Options.pModel->extras.end()) {
+    name = urlIt->second.getStringOrDefault("glTF");
+    name = constrainLength(name, 256);
+    std::string nameCh = CesiumUtility::Uri::uriPathToNativePath(name);
+    //UE_LOG(
+    //    LogCesium,
+    //    Log,
+    //    TEXT("CreateOffGameThread: %s, time span"),
+    //    *FString(UTF8_TO_TCHAR(nameCh.c_str())));
+  }
+  else
+  {
+    int a = 0;
+    a++;
+  }
+#pragma endregion
+
+
   return loadModelAnyThreadPart(
       AsyncSystem,
       Transform,
       std::move(Options),
-      Ellipsoid);
+#pragma region das
+      Ellipsoid,
+      pProcess);
+#pragma endregion
 }
 
 /*static*/ UCesiumGltfComponent* UCesiumGltfComponent::CreateOnGameThread(
@@ -3955,10 +4261,65 @@ UCesiumGltfComponent::CreateOffGameThread(
     const Cesium3DTilesSelection::Tile& tile) {
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::LoadModel)
 
+
+#pragma region das
+#ifdef SHOW_3DTILES_LOAD_TIME
+	std::string name = "glTF";
+	FDateTime timeBein = FDateTime::Now();
+
+  FString strFileName;
+  const auto urlIt = model.extras.find("Cesium3DTiles_TileUrl");
+  if (urlIt != model.extras.end()) {
+	  name = urlIt->second.getStringOrDefault("glTF");
+	  name = constrainLength(name, 256);
+    std::string nameCh = CesiumUtility::Uri::uriPathToNativePath(name);
+          FString strTileID = UTF8_TO_TCHAR(nameCh.c_str());
+          strFileName = FPaths::GetCleanFilename(strTileID);
+          float fTimeSpan = 0;
+          {
+            std::lock_guard<std::mutex> lock(pTilesetActor->mmutex);
+
+            if (pTilesetActor->mmapTile2LoadFinish.Contains(strFileName)) {
+              fTimeSpan =
+                  (timeBein -
+                           pTilesetActor->mmapTile2LoadFinish[strFileName])
+                              .GetTotalMilliseconds();
+
+              pTilesetActor->mmapTile2LoadFinish.Remove(strFileName);
+            } else {
+              int a = 0;
+              a++;
+            }
+          }
+    UE_LOG(
+        LogCesium,
+        Log,
+        TEXT("CreateOnGameThread: %s, time span %f"),
+              *strFileName,
+              fTimeSpan);
+  }
+
+  FDateTime beginTime = FDateTime::Now();
+  bool bFindBig = false;
+  if (name.find("file:///E:/WDS_3DTiles/3/top/Level_14/Tile_p0000_p0000_L14_004.b3dm") < name.length())
+  {
+	  bFindBig = true;
+  }
+#endif
+#pragma endregion
+
   HalfConstructedReal* pReal =
       static_cast<HalfConstructedReal*>(pHalfConstructed.Get());
 
-  UCesiumGltfComponent* pGltf = NewObject<UCesiumGltfComponent>(pTilesetActor);
+#pragma region das
+  GltfCreateProcessBase* pProcess = pReal->pGltfCreatePtr.Get();
+  UCesiumGltfComponent* pGltf = pProcess ? pProcess->CreateGltfOnGameThread() : nullptr;
+  if (!pGltf)
+  {
+    pGltf = NewObject<UCesiumGltfComponent>(pTilesetActor);
+  }
+  pGltf->SetLimitCollisionUpdate(pTilesetActor->LimitCollisionUpdate);
+#pragma endregion
   pGltf->pTile = &tile;
   pGltf->SetMobility(pTilesetActor->GetRootComponent()->Mobility);
   pGltf->SetFlags(
@@ -3989,7 +4350,17 @@ UCesiumGltfComponent::CreateOffGameThread(
     encodeMetadataGameThreadPart(*pGltf->EncodedMetadata_DEPRECATED);
   }
 
+#pragma region das
+	bool bOutline = pReal->loadModelResult.IsBigNumTex;
+#pragma endregion
   for (LoadedNodeResult& node : pReal->loadModelResult.nodeResults) {
+#pragma region das
+		if (pTilesetActor->ForbitBigNumTex && bOutline)
+		{
+			break;
+		}
+#pragma endregion
+
     if (node.meshResult) {
       for (LoadedPrimitiveResult& primitive :
            node.meshResult->primitiveResults) {
@@ -4006,12 +4377,30 @@ UCesiumGltfComponent::CreateOffGameThread(
               pTilesetActor,
               node.InstanceTransforms,
               node.pInstanceFeatures,
-              pReal->loadModelResult.metadataStatistics);
+#pragma region das
+              pReal->loadModelResult.metadataStatistics,
+              pProcess);
+#pragma endregion
         }
       }
     }
   }
 
+#pragma region das
+  if (bOutline)
+  {
+    for (USceneComponent* pSceneComponent : pGltf->GetAttachChildren())
+    {
+      if (UPrimitiveComponent* pPrimitive = Cast<UPrimitiveComponent>(pSceneComponent))
+      {
+        pPrimitive->SetRenderCustomDepth(true);
+#ifdef DAS_WITH_DEPTH_BUFER
+        pPrimitive->SetDasCustomValue(1);
+#endif
+      }
+    }
+  }
+#pragma endregion
   if (ICesium3DTilesetLifecycleEventReceiver* Receiver =
           pTilesetActor->GetLifecycleEventReceiver()) {
     Receiver->OnTileLoaded(*pGltf);
@@ -4094,6 +4483,57 @@ UCesiumGltfComponent::GetGltfToUnrealLocalVertexPositionScaleFactor() const {
       CesiumPrimitiveData::positionScaleFactor);
 }
 
+#pragma region das
+void UCesiumGltfComponent::UpdateTileBoundingBox(
+    const Cesium3DTilesSelection::Tile& tile,
+    const glm::dmat4& cesiumToUnrealTransform,
+    const CesiumGeospatial::Ellipsoid& ellipsoid,
+    bool bShow) {
+  if (!bShow) {
+    this->SetTileBoundingBoxVisible(false);
+    return;
+  }
+
+  if (!this->TileBoundingBoxComponent) {
+    this->TileBoundingBoxComponent =
+        NewObject<UBoxComponent>(this, TEXT("CesiumTileBoundingBox"));
+    this->TileBoundingBoxComponent->SetMobility(this->Mobility);
+    this->TileBoundingBoxComponent->SetFlags(
+        RF_Transient | RF_DuplicateTransient | RF_TextExportTransient);
+    this->TileBoundingBoxComponent->SetCollisionEnabled(
+        ECollisionEnabled::NoCollision);
+    this->TileBoundingBoxComponent->SetGenerateOverlapEvents(false);
+    this->TileBoundingBoxComponent->SetCanEverAffectNavigation(false);
+    this->TileBoundingBoxComponent->SetBoxExtent(FVector::OneVector, false);
+    this->TileBoundingBoxComponent->ShapeColor = FColor::Yellow;
+    this->TileBoundingBoxComponent->SetupAttachment(this);
+    this->TileBoundingBoxComponent->RegisterComponent();
+  }
+
+  const CesiumGeometry::OrientedBoundingBox boundingBox =
+      Cesium3DTilesSelection::getOrientedBoundingBoxFromBoundingVolume(
+          tile.getBoundingVolume(),
+          ellipsoid);
+
+  const FTransform transform = VecMath::createTransform(
+      cesiumToUnrealTransform * createBoxToTilesetTransform(boundingBox));
+
+  setRelativeTransformWithoutWarnings(this->TileBoundingBoxComponent, transform);
+  this->TileBoundingBoxComponent->SetHiddenInGame(false);
+  this->TileBoundingBoxComponent->SetVisibility(true, true);
+}
+
+void UCesiumGltfComponent::SetTileBoundingBoxVisible(bool bVisible) {
+  if (!this->TileBoundingBoxComponent) {
+    return;
+  }
+
+  this->TileBoundingBoxComponent->SetHiddenInGame(!bVisible);
+  this->TileBoundingBoxComponent->SetVisibility(bVisible, true);
+}
+
+#pragma endregion
+
 void UCesiumGltfComponent::UpdateTransformFromCesium(
     const glm::dmat4& cesiumToUnrealTransform) {
   for (USceneComponent* pSceneComponent : this->GetAttachChildren()) {
@@ -4101,6 +4541,23 @@ void UCesiumGltfComponent::UpdateTransformFromCesium(
       pCesiumPrimitive->UpdateTransformFromCesium(cesiumToUnrealTransform);
     }
   }
+#pragma region das
+  if (this->pTile && this->TileBoundingBoxComponent &&
+      this->TileBoundingBoxComponent->IsVisible()) {
+    ACesiumGeoreference* pGeoreference =
+        this->GetTilesetActor().ResolveGeoreference();
+    if (pGeoreference) {
+      UCesiumEllipsoid* pEllipsoid = pGeoreference->GetEllipsoid();
+      if (pEllipsoid) {
+        this->UpdateTileBoundingBox(
+            *this->pTile,
+            cesiumToUnrealTransform,
+            pEllipsoid->GetNativeEllipsoid(),
+            true);
+      }
+    }
+  }
+#pragma endregion
 }
 
 namespace {
@@ -4248,6 +4705,20 @@ void UCesiumGltfComponent::DetachRasterTile(
 
 void UCesiumGltfComponent::SetCollisionEnabled(
     ECollisionEnabled::Type NewType) {
+
+#pragma region das
+  if (mbLimitCollisionUpdate)
+  {
+		//部分场景瓦块隐藏不关闭碰撞。修改过程影响性能，相机容易跑飞
+		if (mnLastType == ECollisionEnabled::QueryAndPhysics)
+		{
+			return;
+		}
+  }
+
+	mnLastType = NewType;
+#pragma endregion
+
   for (USceneComponent* pSceneComponent : this->GetAttachChildren()) {
     UCesiumGltfPrimitiveComponent* pPrimitive =
         Cast<UCesiumGltfPrimitiveComponent>(pSceneComponent);
@@ -4317,6 +4788,13 @@ void UCesiumGltfComponent::UpdateFade(float fadePercentage, bool fadingIn) {
         fadingIn ? 0.0f : 1.0f);
   }
 }
+
+#pragma region das
+void UCesiumGltfComponent::SetLimitCollisionUpdate(bool bLimit)
+{
+  mbLimitCollisionUpdate = bLimit;
+}
+#pragma endregion
 
 template <typename TIndex>
 static Chaos::FTriangleMeshImplicitObjectPtr BuildChaosTriangleMeshes(

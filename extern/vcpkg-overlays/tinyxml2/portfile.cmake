@@ -11,7 +11,11 @@
 # hack and is not generally done at the portfile.cmake level; usually
 # there would be a conditional in a vcpkg manifest file. However, we
 # are not using manifest mode with Unreal yet.
-if(NOT(VCPKG_TARGET_IS_WINDOWS OR VCPKG_TARGET_IS_LINUX))
+# region das
+# UE 5.3 does not ship TinyXML2; use the normal vcpkg package in that case.
+if(NOT(VCPKG_TARGET_IS_WINDOWS OR VCPKG_TARGET_IS_LINUX) OR
+   NOT EXISTS "$ENV{UNREAL_ENGINE_ROOT}/Engine/Source/ThirdParty/TinyXML2")
+# endregion
   set(CURRENT_PORT_DIR "${VCPKG_ROOT_DIR}/ports/tinyxml2")
   include("${VCPKG_ROOT_DIR}/ports/tinyxml2/portfile.cmake")
 return()

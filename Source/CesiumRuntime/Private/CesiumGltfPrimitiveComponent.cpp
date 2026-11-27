@@ -58,6 +58,17 @@ FBoxSphereBounds UCesiumGltfPrimitiveComponent::CalcBounds(
             primitiveData.highPrecisionNodeTransform},
         *primitiveData.boundingVolume);
   }
+#pragma region das
+  if (maybeBounds)
+  {
+    maybeBounds->BoxExtent.Z = FMath::Max(maybeBounds->BoxExtent.Z, 20.0);
+    if (const ACesium3DTileset* pTileset = Cast<ACesium3DTileset>(GetOwner()))
+    {
+      maybeBounds->BoxExtent *= pTileset->BoundScale;
+    }
+    maybeBounds->SphereRadius = FMath::Max(maybeBounds->SphereRadius, maybeBounds->BoxExtent.Size());
+  }
+#pragma endregion
   return maybeBounds.value_or(Super::CalcBounds(LocalToWorld));
 }
 

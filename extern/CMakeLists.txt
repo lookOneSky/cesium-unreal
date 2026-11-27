@@ -60,7 +60,11 @@ endif()
 set(PRIVATE_CESIUM_SQLITE ON)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
-set(CMAKE_INSTALL_PREFIX ${CMAKE_CURRENT_LIST_DIR}/../Source/ThirdParty)
+
+# region das
+set(CMAKE_INSTALL_PREFIX "${CMAKE_CURRENT_LIST_DIR}/../Source/ThirdParty" CACHE PATH "Installation directory" FORCE)
+# endregion
+
 set(CMAKE_INSTALL_LIBDIR ${CMAKE_INSTALL_PREFIX}/lib/${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}-$<IF:$<CONFIG:Debug>,Debug,Release>)
 
 # Always define NDEBUG, since Unreal does in debug anyway.
@@ -133,9 +137,6 @@ set(CESIUM_EXCLUDE_INSTALL_STATIC_LIBS openssl)
 set(CESIUM_DISABLE_CURL TRUE)
 
 add_subdirectory(cesium-native)
-
-# cesium-native doesn't require this header to be public, but Cesium for Unreal wants to use it.
-#install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/cesium-native/extern/stb/stb_image_resize.h TYPE INCLUDE)
 
 if (ANDROID OR IOS)
     # Unreal Engine doesn't include MikkTSpace on Android or iOS.

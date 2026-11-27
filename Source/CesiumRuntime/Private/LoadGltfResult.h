@@ -30,6 +30,7 @@
 #include <unordered_map>
 #include <vector>
 
+
 namespace LoadGltfResult {
 /**
  * Represents the result of loading a glTF primitive on a load thread.
@@ -119,6 +120,14 @@ struct LoadedPrimitiveResult {
 
   bool isUnlit = false;
 
+#pragma region das
+  /**
+   * 该Primitive对应的Mesh是否需要保留CPU可访问的顶点/索引数据
+   * （供GameThread设置UStaticMesh::bAllowCPUAccess）
+   */
+  bool bAllowCPUAccess = false;
+#pragma endregion
+
   bool onlyLand = true;
   bool onlyWater = false;
 
@@ -188,6 +197,14 @@ struct LoadedPrimitiveResult {
    * for computing the UV at a hit location on a primitive.
    */
   CesiumGltf::IndexAccessorType IndexAccessor;
+
+#pragma region das
+  /**
+   * Primitive的渲染模式(TRIANGLES/POINTS等)
+   */
+  int32_t primitiveMode = 4; // 默认为TRIANGLES
+#pragma endregion
+
 #pragma endregion
 };
 
@@ -249,5 +266,9 @@ struct LoadedModelResult {
    * parameter name.
    */
   TMap<FString, FCesiumMetadataValue> metadataStatistics;
+#pragma region das
+  bool IsBigNumTex = false;
+#pragma endregion
+
 };
 } // namespace LoadGltfResult

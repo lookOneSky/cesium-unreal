@@ -9,7 +9,11 @@
 #include "Containers/Map.h"
 #include "CoreMinimal.h"
 #include "Engine/Engine.h"
+#pragma region das
+#if __has_include("HLSLTypeAliases.h")
 #include "HLSLTypeAliases.h"
+#endif
+#pragma endregion
 #include "Misc/FileHelper.h"
 #include "NiagaraCommon.h"
 #include "NiagaraCompileHashVisitor.h"
@@ -162,7 +166,9 @@ void updatePerSplatData(
     int32 ShCoefficientCount,
     int32 SplatCount,
     FNiagaraDataInterfaceProxyCesiumGaussianSplats& Proxy) {
-  if (Components.IsEmpty()) {
+#pragma region das
+  if (Components.IsEmpty() || SplatCount <= 0) {
+#pragma endregion
     Proxy.PositionsBuffer.Release();
     Proxy.ScalesBuffer.Release();
     Proxy.OrientationsBuffer.Release();

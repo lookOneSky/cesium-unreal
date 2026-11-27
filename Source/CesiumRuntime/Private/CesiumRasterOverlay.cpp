@@ -124,6 +124,9 @@ void UCesiumRasterOverlay::RemoveFromTileset() {
   this->_pOverlay->getAsyncDestructionCompleteEvent(getAsyncSystem())
       .thenInMainThread([this]() { --this->_overlaysBeingDestroyed; });
 
+#pragma region das
+  // 子关卡销毁时需先通知 Overlay，再释放 native 引用。
+#pragma endregion
   this->OnRemove(pTileset, this->_pOverlay);
   pTileset->getOverlays().remove(this->_pOverlay);
   this->_pOverlay.reset();
@@ -201,6 +204,9 @@ bool UCesiumRasterOverlay::IsReadyForFinishDestroy() {
     getAssetAccessor()->tick();
     getAsyncSystem().dispatchMainThreadTasks();
   }
+#pragma region das
+  UE_LOG(LogCesium, VeryVerbose, TEXT("UCesiumRasterOverlay ready Destroy"));
+#pragma endregion
 
   return ready;
 }

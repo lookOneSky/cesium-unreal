@@ -9,7 +9,9 @@
  * A component that represents and renders a glTF points primitive.
  */
 UCLASS()
-class UCesiumGltfPointsComponent : public UCesiumGltfPrimitiveComponent {
+#pragma region das
+class CESIUMRUNTIME_API UCesiumGltfPointsComponent : public UCesiumGltfPrimitiveComponent {
+#pragma endregion
   GENERATED_BODY()
 
 public:

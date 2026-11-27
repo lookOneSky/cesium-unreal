@@ -27,6 +27,9 @@
 #include <glm/mat4x4.hpp>
 #include <unordered_map>
 #include <vector>
+#pragma region das
+#include <mutex>
+#pragma endregion
 
 #ifdef CESIUM_DEBUG_TILE_STATES
 #include <Cesium3DTilesSelection/DebugTileStateDatabase.h>
@@ -47,6 +50,9 @@ class ICesium3DTilesetLifecycleEventReceiver;
 namespace Cesium3DTiles {
 struct ExtensionContent3dTilesContentVoxels;
 }
+#pragma region Das
+class GltfCreateProcessBase;
+#pragma endregion
 
 namespace Cesium3DTilesSelection {
 class GltfModifier;
@@ -108,7 +114,9 @@ public:
   ACesium3DTileset();
   virtual ~ACesium3DTileset();
 
-private:
+#pragma region Das
+protected:
+#pragma endregion
   UPROPERTY(VisibleAnywhere, Category = "Cesium") USceneComponent* Root;
 
   UPROPERTY(
@@ -625,7 +633,9 @@ public:
    * function can help.
    */
   UFUNCTION(CallInEditor, BlueprintCallable, Category = "Cesium")
-  void RefreshTileset();
+#pragma region das
+  virtual void RefreshTileset(); // 允许派生瓦块集刷新自定义数据。
+#pragma endregion
 
   /**
    * Pauses level-of-detail and culling updates of this tileset.
@@ -717,7 +727,9 @@ public:
       meta = (EditCondition = "UseLodTransitions", EditConditionHides))
   float LodTransitionLength = 0.5f;
 
-private:
+#pragma region Das
+ protected:
+#pragma endregion
   UPROPERTY(BlueprintGetter = GetLoadProgress, Category = "Cesium")
   float LoadProgress = 0.0f;
 
@@ -919,6 +931,12 @@ private:
       Category = "Cesium|Rendering",
       meta = (DisplayName = "Ignore KHR_materials_unlit"))
   bool IgnoreKhrMaterialsUnlit = false;
+
+#pragma region das
+  // 忽略数据中错误的旧版轴声明，按 glTF Y-up 解析。
+  UPROPERTY(EditAnywhere, BlueprintGetter = GetIgnoreTilesetGltfUpAxis, BlueprintSetter = SetIgnoreTilesetGltfUpAxis, Category = "Cesium|Rendering")
+  bool IgnoreTilesetGltfUpAxis = false;
+#pragma endregion
 
   /**
    * Whether this tileset should receive decals.
@@ -1179,13 +1197,22 @@ public:
   UFUNCTION(BlueprintSetter, Category = "Cesium|Rendering")
   void SetIgnoreKhrMaterialsUnlit(bool bIgnoreKhrMaterialsUnlit);
 
+#pragma region das
+  UFUNCTION(BlueprintGetter, Category = "Cesium|Rendering")
+  bool GetIgnoreTilesetGltfUpAxis() const { return IgnoreTilesetGltfUpAxis; }
+  UFUNCTION(BlueprintSetter, Category = "Cesium|Rendering")
+  void SetIgnoreTilesetGltfUpAxis(bool bIgnoreTilesetGltfUpAxis);
+#pragma endregion
+
   UFUNCTION(BlueprintGetter, Category = "Cesium|Rendering")
   bool GetReceiveDecals() const { return ReceiveDecals; }
   UFUNCTION(BlueprintSetter, Category = "Cesium|Rendering")
   void SetReceiveDecals(bool bReceiveDecals);
 
+#pragma region das
   UFUNCTION(BlueprintGetter, Category = "Cesium|Rendering")
-  UMaterialInterface* GetMaterial() const { return Material; }
+  virtual UMaterialInterface* GetMaterial() const { return Material; }
+#pragma endregion
 
   UFUNCTION(BlueprintSetter, Category = "Cesium|Rendering")
   void SetMaterial(UMaterialInterface* InMaterial);
@@ -1290,17 +1317,25 @@ protected:
       FVector NormalImpulse,
       const FHitResult& Hit) override;
 
+#pragma region Das
+protected:
+  virtual void DestroyTileset();
+#pragma endregion
+
 private:
   void LoadTileset();
-  void DestroyTileset();
 
   static Cesium3DTilesSelection::ViewState CreateViewStateFromViewParameters(
       const FCesiumCamera& camera,
       const glm::dmat4& unrealWorldToTileset,
       UCesiumEllipsoid* ellipsoid);
 
-  std::vector<FCesiumCamera> GetCameras() const;
-  std::vector<FCesiumCamera> GetPlayerCameras() const;
+#pragma region Das
+protected:
+  //add virtaul remove const
+  virtual std::vector<FCesiumCamera> GetCameras();
+  virtual std::vector<FCesiumCamera> GetPlayerCameras() const;
+#pragma endregion
   std::vector<FCesiumCamera> GetSceneCaptures() const;
 
 public:
@@ -1419,7 +1454,33 @@ private:
   void OnPreBeginPIE(bool bIsSimulating);
 #endif
 
-private:
+#pragma region das
+public:
+  /**
+   * 创建Tileset实例
+   * 可重写此方法以自定义Tileset创建逻辑
+   */
+  virtual void CreateTileset(Cesium3DTilesSelection::TilesetExternals& externals, const Cesium3DTilesSelection::TilesetOptions& options);
+
+  /**
+   * jiangs 有跨插件的静态成员 can only create here
+   * @brief 通过URL创建Tileset实例（带Das扩展参数）
+   * @param externals 外部接口
+   * @param options Tileset配置选项
+   * @param dasExtra Das扩展参数
+   */
+  void CreateTilesetDas(Cesium3DTilesSelection::TilesetExternals& externals, const Cesium3DTilesSelection::TilesetOptions& options, const Cesium3DTilesSelection::DasTilesetExtra& dasExtra);
+
+  /**
+   * 创建Gltf处理流程实例
+   * 可重写此方法以自定义Gltf加载和渲染流程
+   * @param tileLoadResult Tile加载结果
+   * @return Gltf处理流程实例，返回nullptr使用默认流程
+   */
+  virtual class GltfCreateProcessBase* CreateGltfCreateProcess(Cesium3DTilesSelection::TileLoadResult& tileLoadResult);
+
+protected:
+#pragma endregion
   TUniquePtr<Cesium3DTilesSelection::Tileset> _pTileset;
   TWeakObjectPtr<UCesiumFeaturesMetadataComponent> _pFeaturesMetadataComponent;
   TWeakObjectPtr<UCesiumVoxelMetadataComponent> _pVoxelMetadataComponent;
@@ -1461,6 +1522,9 @@ private:
   bool _beforeMovieUseLodTransitions;
 
   bool _scaleUsingDPI;
+#pragma region das
+  bool _tileBoundingBoxesWereVisible = false; // 切换调试显示时清理已加载瓦块的包围盒。
+#pragma endregion
 
   // This is used as a workaround for cesium-native#186
   //
@@ -1491,4 +1555,87 @@ private:
 
   friend class UnrealPrepareRendererResources;
   friend class UCesiumGltfPointsComponent;
+
+#pragma region Das
+public:
+	// Writes msetSetSlows to a JSON file
+	UFUNCTION(BlueprintCallable, Category = "DasModelTileset")
+	void WriteSlowTilesToJson();
+
+	// Reads msetSetSlows from a JSON file
+	UFUNCTION(BlueprintCallable, Category = "DasModelTileset")
+	void ReadSlowTilesFromJson();
+
+	UFUNCTION(BlueprintCallable, Category = "DasModelTileset")
+  bool IsHoldSlowTileAndBeginPlay();
+
+  void AddSlowTileThread(const FString& tile);
+	void GetSlowTileGame(TSet<FString>& setTiles);
+  void TagSlowTile();
+
+#ifdef SHOW_3DTILES_LOAD_TIME
+  //统计瓦块时常。这里是测试代码
+	TMap<FString, FDateTime> mmapTile2TimeBeignLoad;
+	TMap<FString, FDateTime> mmapTile2PrepareFinish;
+	TMap<FString, FDateTime> mmapTile2LoadFinish;
+  std::mutex mmutex;
+#endif
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DasModelTileset")
+	bool HoldSlowTile = false;//ktx转纹理使用
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Transient, Category = "DasModelTileset")
+	TSet<FString> msetSetSlows;//记录了的慢速瓦块
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DasModelTileset")
+	bool ForbitBigNumTex = false;//碎纹理瓦块过滤
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DasModelTileset")
+	bool LimitCollisionUpdate = false;//限制碰撞刷新、优化效率
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "DasModelTileset")
+	float BoundScale = 1.0;//限制碰撞刷新、优化效率
+
+#pragma region das
+	// 获取是否允许瓦块Mesh的顶点/索引数据保留CPU可访问
+	UFUNCTION(BlueprintGetter, Category = "DasModelTileset")
+	bool GetAllowMeshCPUAccess() const { return AllowMeshCPUAccess; }
+
+	// 设置是否允许瓦块Mesh的顶点/索引数据保留CPU可访问，变化时会重新加载瓦块集
+	UFUNCTION(BlueprintSetter, Category = "DasModelTileset")
+	void SetAllowMeshCPUAccess(bool bInAllowMeshCPUAccess);
+
+	UPROPERTY(
+			EditAnywhere,
+			BlueprintGetter = GetAllowMeshCPUAccess,
+			BlueprintSetter = SetAllowMeshCPUAccess,
+			Category = "DasModelTileset")
+	bool AllowMeshCPUAccess = false;//是否让生成的瓦块Mesh顶点/索引缓冲保留CPU可访问权限
+
+	// 获取是否强制禁止瓦块投射阴影
+	UFUNCTION(BlueprintGetter, Category = "DasModelTileset")
+	bool GetForbidCastShadow() const { return ForbidCastShadow; }
+
+	// 设置是否强制禁止瓦块投射阴影，变化时会重新加载瓦块集
+	UFUNCTION(BlueprintSetter, Category = "DasModelTileset")
+	void SetForbidCastShadow(bool bInForbidCastShadow);
+
+	UPROPERTY(
+			EditAnywhere,
+			BlueprintGetter = GetForbidCastShadow,
+			BlueprintSetter = SetForbidCastShadow,
+			Category = "DasModelTileset")
+	bool ForbidCastShadow = false;//是否强制禁止瓦块投射阴影（同时关闭动态阴影与CastShadow总开关）
+#pragma endregion
+
+public:
+	int64 mnMinNeedCacheSize = 0;//需要最小的缓存大小
+  bool mbBeginPlay = false;
+
+  //RenderThrad
+  int mnMillSecondSlow;
+	std::mutex mmutexSlowTile;
+  TSet<FString> msetNeedSetSlow;
+	TMap<FString, float> mTile2Time;
+#pragma endregion
 };
