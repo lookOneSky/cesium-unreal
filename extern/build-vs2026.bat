@@ -4,7 +4,9 @@ REM ASCII only on purpose: the file is UTF-8 and cmd.exe would garble non-ASCII 
 setlocal enabledelayedexpansion
 
 REM ==== overridable by environment variables ====
-if not defined UE_ROOT set "UE_ROOT=S:\Soft\UE532LocalBuilds_20260226\Engine\Windows"
+REM #region das
+if not defined UE_ROOT set "UE_ROOT=C:\Program Files\Epic Games\UE_5.9"
+REM #endregion
 if not defined EZVCPKG_BASEDIR set "EZVCPKG_BASEDIR=F:/.ezvcpkg"
 
 REM VS2026 generator + v143 (14.34.31933): same MSVC toolset UE 5.3 uses.
@@ -69,6 +71,12 @@ echo [error] Unreal OpenSSL not found: "!UE_ROOT!\Engine\Source\ThirdParty\OpenS
 exit /b 1
 :openssl_ok
 
+REM #region das
+where cmake >nul 2>&1
+if errorlevel 1 if exist "%ProgramFiles%\CMake\bin\cmake.exe" set "PATH=%ProgramFiles%\CMake\bin;!PATH!"
+where cmake >nul 2>&1
+if errorlevel 1 if exist "!VS_ROOT!\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe" set "PATH=!VS_ROOT!\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;!PATH!"
+REM #endregion
 where cmake >nul 2>&1
 if errorlevel 1 (
     echo [error] CMake was not found in PATH.
@@ -84,16 +92,34 @@ if errorlevel 1 (
 )
 :cache_ok
 
+REM #region das
+if not defined PKG_CONFIG (
+    set "PKG_CONFIG=!BUILD_DIR!\host-tools\pkgconf\mingw64\bin\pkg-config.exe"
+    if not exist "!PKG_CONFIG!" (
+        cmake "-DPKG_CONFIG_ROOT=!BUILD_DIR!\host-tools\pkgconf" "-DEZVCPKG_BASEDIR=!EZVCPKG_BASEDIR!" -P "%~dp0prepare-pkg-config.cmake"
+        if errorlevel 1 exit /b 1
+    )
+)
+"!PKG_CONFIG!" --version >nul 2>&1
+if errorlevel 1 (
+    echo [error] pkg-config could not be executed: "!PKG_CONFIG!"
+    exit /b 1
+)
+set "VCPKG_KEEP_ENV_VARS=!VCPKG_KEEP_ENV_VARS!;PKG_CONFIG"
+REM #endregion
+
 REM --- vcpkg overlays (openssl portfile / triplet) read the engine path from the environment ---
 set "UNREAL_ENGINE_ROOT=!UE_ROOT!"
 echo [info] Visual Studio: !VS_ROOT!
 echo [info] Unreal Engine: !UE_ROOT!
 
+REM #region das
 cmake -S "%~dp0." -B "!BUILD_DIR!" -G "!GENERATOR!" -A x64 -T "!TOOLSET!" ^
     "-DUNREAL_ENGINE_ROOT=!UE_ROOT:\=/!" ^
     "-DEZVCPKG_BASEDIR=!EZVCPKG_BASEDIR!" ^
     "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" ^
-    "-DCMAKE_CXX_FLAGS=-MP -WX-"
+    "-DCMAKE_CXX_FLAGS=-MP -WX- /EHsc"
+REM #endregion
 exit /b %errorlevel%
 
 :build
