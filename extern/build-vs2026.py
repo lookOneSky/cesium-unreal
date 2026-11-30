@@ -70,7 +70,7 @@ def configure(args):
         f"-DCMAKE_GENERATOR_INSTANCE={vs_root}",
         f"-DUNREAL_ENGINE_ROOT={ue_root.as_posix()}",
         f"-DEZVCPKG_BASEDIR={args.cache}",
-        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_CXX_FLAGS=-MP -WX-",
+        "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_CXX_FLAGS=-MP -WX- /EHsc",
     ])
 
 

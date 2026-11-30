@@ -7,6 +7,9 @@
 #include "Engine/Engine.h"
 #include "EngineUtils.h"
 #include "RHIGlobals.h"
+#pragma region das
+#include "HAL/IConsoleManager.h"
+#pragma endregion
 
 #include "NiagaraActor.h"
 #include "NiagaraComponent.h"
@@ -122,12 +125,10 @@ void UCesiumGaussianSplatSubsystem::Initialize(
 void UCesiumGaussianSplatSubsystem::Deinitialize() {
   this->_isTickEnabled = false;
 
-  // The splat actor, its Niagara component, and the world they live in are
-  // owned elsewhere, and the raw pointers to them are invisible to the
-  // garbage collector. During engine shutdown the world and everything in it
-  // may already be destroyed by the time this function runs, leaving the
-  // pointers dangling and even IsValid() unsafe to call on them (#1879).
-  // Everything is being torn down anyway, so simply drop the references.
+#pragma region das
+  // The owning world may already be destroyed during engine shutdown.
+  // Drop the weak references without accessing world objects on exit.
+#pragma endregion
   if (IsEngineExitRequested()) {
     this->_pNiagaraActor = nullptr;
     this->_pNiagaraComponent = nullptr;
@@ -136,7 +137,10 @@ void UCesiumGaussianSplatSubsystem::Deinitialize() {
     return;
   }
 
-  if (IsValid(this->_pNiagaraActor)) {
+#pragma region das
+  if (this->_pNiagaraActor.IsValid())
+  {
+#pragma endregion
     this->_pNiagaraActor->Destroy();
   }
 
@@ -160,7 +164,10 @@ void UCesiumGaussianSplatSubsystem::UnregisterSplat(
 }
 
 void UCesiumGaussianSplatSubsystem::RecomputeBounds() {
-  if (!IsValid(this->_pNiagaraComponent)) {
+#pragma region das
+  if (!this->_pNiagaraComponent.IsValid())
+  {
+#pragma endregion
     return;
   }
 
@@ -235,7 +242,10 @@ void UCesiumGaussianSplatSubsystem::initializeForWorld(UWorld& InWorld) {
   this->_pLastCreatedWorld = &InWorld;
   this->_pNiagaraComponent =
       UNiagaraFunctionLibrary::SpawnSystemAttachedWithParams(SpawnParams);
-  if (!IsValid(this->_pNiagaraComponent)) {
+#pragma region das
+  if (!this->_pNiagaraComponent.IsValid())
+  {
+#pragma endregion
     // Failed to create niagara component - make sure it's null and we'll try
     // again next time.
     this->_pNiagaraComponent = nullptr;
@@ -249,7 +259,9 @@ void UCesiumGaussianSplatSubsystem::initializeForWorld(UWorld& InWorld) {
   this->_pNiagaraComponent->Activate();
   this->_pNiagaraActor = pActor;
 
-  pActor->AddInstanceComponent(this->_pNiagaraComponent);
+#pragma region das
+  pActor->AddInstanceComponent(this->_pNiagaraComponent.Get());
+#pragma endregion
   this->makeInterfaceDirty();
 }
 
@@ -261,7 +273,10 @@ void UCesiumGaussianSplatSubsystem::Tick(float DeltaTime) {
   UWorld* pWorld = GetPrimaryWorld();
 
   if (!IsValid(pWorld)) {
-    if (IsValid(this->_pNiagaraActor)) {
+#pragma region das
+    if (this->_pNiagaraActor.IsValid())
+    {
+#pragma endregion
       this->_pNiagaraActor->Destroy();
     }
     this->reset();
@@ -276,9 +291,39 @@ void UCesiumGaussianSplatSubsystem::Tick(float DeltaTime) {
     return;
   }
 
-  if (pWorld != this->_pLastCreatedWorld || !IsValid(this->_pNiagaraActor)) {
+#pragma region das
+  if (pWorld != this->_pLastCreatedWorld.Get() || !this->_pNiagaraActor.IsValid())
+  {
+#pragma endregion
     this->initializeForWorld(*pWorld);
   }
+
+#pragma region das
+  // Preview platform changes re-register components and stop the splat system.
+  static const IConsoleVariable* pAllowGPUParticles =
+      IConsoleManager::Get().FindConsoleVariable(TEXT("fx.NiagaraAllowGPUParticles"));
+  static const IConsoleVariable* pAllowComputeShaders =
+      IConsoleManager::Get().FindConsoleVariable(TEXT("fx.NiagaraAllowComputeShaders"));
+  if (this->_splatCount > 0 && this->_pNiagaraComponent.IsValid() &&
+      this->_pNiagaraComponent->IsRegistered() &&
+      !this->_pNiagaraComponent->IsActive() &&
+      !this->_pNiagaraComponent->IsRegisteredWithScalabilityManager() &&
+      pAllowGPUParticles && pAllowGPUParticles->GetInt() != 0 &&
+      pAllowComputeShaders && pAllowComputeShaders->GetInt() != 0 &&
+      GRHISupportsDrawIndirect)
+  {
+    UNiagaraSystem* pSystem = this->_pNiagaraComponent->GetAsset();
+    if (IsValid(pSystem) && pSystem->IsReadyToRun() &&
+        this->_pNiagaraComponent->IsWorldReadyToRun())
+    {
+      this->_pNiagaraComponent->Activate();
+      if (this->_pNiagaraComponent->IsActive())
+      {
+        this->makeInterfaceDirty();
+      }
+    }
+  }
+#pragma endregion
 
   UCesiumGaussianSplatDataInterface* pDataInterface = this->getDataInterface();
   if (!pDataInterface || !this->_splatInterfaceDirty) {
@@ -349,6 +394,8 @@ UCesiumGaussianSplatDataInterface*
 UCesiumGaussianSplatSubsystem::getDataInterface() const {
   return UNiagaraFunctionLibrary::GetDataInterface<
       UCesiumGaussianSplatDataInterface>(
-      this->_pNiagaraComponent,
+#pragma region das
+      this->_pNiagaraComponent.Get(),
+#pragma endregion
       FName(TEXT("SplatInterface")));
 }

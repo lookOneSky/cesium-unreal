@@ -76,9 +76,12 @@ private:
 
   UCesiumGaussianSplatDataInterface* getDataInterface() const;
 
-  UNiagaraComponent* _pNiagaraComponent = nullptr;
-  ACesiumGaussianSplatActor* _pNiagaraActor = nullptr;
-  UWorld* _pLastCreatedWorld = nullptr;
+#pragma region das
+  // The world owns these objects; cached references must not outlive them.
+  TWeakObjectPtr<UNiagaraComponent> _pNiagaraComponent;
+  TWeakObjectPtr<ACesiumGaussianSplatActor> _pNiagaraActor;
+  TWeakObjectPtr<UWorld> _pLastCreatedWorld;
+#pragma endregion
   bool _isTickEnabled = false;
 
   int32 _splatCount = 0;
