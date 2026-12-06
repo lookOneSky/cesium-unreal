@@ -4196,7 +4196,9 @@ static void loadGaussianSplatsGameThreadPart(
 
   UCesiumGltfGaussianSplatComponent* pGaussianSplat =
       NewObject<UCesiumGltfGaussianSplatComponent>(pGltf, componentName);
-  pGaussianSplat->Data = MoveTemp(*loadResult.pGaussianSplatData.Release());
+#pragma region das
+  pGaussianSplat->SetSplatData(MoveTemp(loadResult.pGaussianSplatData));
+#pragma endregion
 
   buildPrimitiveData(
       pGaussianSplat->getPrimitiveData(),

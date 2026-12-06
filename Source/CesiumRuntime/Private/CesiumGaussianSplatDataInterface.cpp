@@ -162,7 +162,9 @@ void updateTileTransforms(
 
 void updatePerSplatData(
     FRHICommandListImmediate& RHICmdList,
-    const TArray<const UCesiumGltfGaussianSplatComponent*>& Components,
+#pragma region das
+    const TArray<TSharedPtr<const FCesiumGltfGaussianSplatData, ESPMode::ThreadSafe>>& Components,
+#pragma endregion
     int32 ShCoefficientCount,
     int32 SplatCount,
     FNiagaraDataInterfaceProxyCesiumGaussianSplats& Proxy) {
@@ -305,44 +307,63 @@ void updatePerSplatData(
   int32 coeffCountWritten = 0;
   int32 splatCountWritten = 0;
   for (int32 i = 0; i < Components.Num(); i++) {
-    const UCesiumGltfGaussianSplatComponent* pComponent = Components[i];
-    check(pComponent);
+#pragma region das
+    const FCesiumGltfGaussianSplatData& SplatData = *Components[i];
+#pragma endregion
 
     FPlatformMemory::Memcpy(
         reinterpret_cast<void*>(pPositionsBuffer + splatCountWritten * 4),
-        pComponent->Data.Positions.GetData(),
-        pComponent->Data.Positions.Num() * sizeof(float));
+#pragma region das
+        SplatData.Positions.GetData(),
+        SplatData.Positions.Num() * sizeof(float));
+#pragma endregion
     FPlatformMemory::Memcpy(
         reinterpret_cast<void*>(pScalesBuffer + splatCountWritten * 4),
-        pComponent->Data.Scales.GetData(),
-        pComponent->Data.Scales.Num() * sizeof(float));
+#pragma region das
+        SplatData.Scales.GetData(),
+        SplatData.Scales.Num() * sizeof(float));
+#pragma endregion
     FPlatformMemory::Memcpy(
         reinterpret_cast<void*>(pOrientationsBuffer + splatCountWritten * 4),
-        pComponent->Data.Orientations.GetData(),
-        pComponent->Data.Orientations.Num() * sizeof(float));
+#pragma region das
+        SplatData.Orientations.GetData(),
+        SplatData.Orientations.Num() * sizeof(float));
+#pragma endregion
     FPlatformMemory::Memcpy(
         reinterpret_cast<void*>(pColorsBuffer + splatCountWritten * 4),
-        pComponent->Data.Colors.GetData(),
-        pComponent->Data.Colors.Num() * sizeof(float));
+#pragma region das
+        SplatData.Colors.GetData(),
+        SplatData.Colors.Num() * sizeof(float));
+#pragma endregion
     if (ShCoefficientCount > 0) {
       FPlatformMemory::Memcpy(
           reinterpret_cast<void*>(
               pSHNonZeroCoeffsBuffer + coeffCountWritten * 4),
-          pComponent->Data.SphericalHarmonics.GetData(),
-          pComponent->Data.SphericalHarmonics.Num() * sizeof(float));
+#pragma region das
+          SplatData.SphericalHarmonics.GetData(),
+          SplatData.SphericalHarmonics.Num() * sizeof(float));
+#pragma endregion
     }
-    for (int32 j = 0; j < pComponent->Data.NumSplats; j++) {
+#pragma region das
+    for (int32 j = 0; j < SplatData.NumSplats; j++) {
+#pragma endregion
       pIndexBuffer[splatCountWritten + j] = static_cast<uint32>(i);
     }
 
     pSHDegreesBuffer[i * 3] =
-        static_cast<uint32>(pComponent->Data.NumCoefficients);
+#pragma region das
+        static_cast<uint32>(SplatData.NumCoefficients);
+#pragma endregion
     pSHDegreesBuffer[i * 3 + 1] = static_cast<uint32>(coeffCountWritten);
     pSHDegreesBuffer[i * 3 + 2] = static_cast<uint32>(splatCountWritten);
 
-    splatCountWritten += pComponent->Data.NumSplats;
+#pragma region das
+    splatCountWritten += SplatData.NumSplats;
+#pragma endregion
     coeffCountWritten +=
-        pComponent->Data.NumSplats * pComponent->Data.NumCoefficients;
+#pragma region das
+        SplatData.NumSplats * SplatData.NumCoefficients;
+#pragma endregion
   }
 
   RHICmdList.UnlockBuffer(Proxy.PositionsBuffer.Buffer);
@@ -611,6 +632,9 @@ bool UCesiumGaussianSplatDataInterface::PerInstanceTick(
   }
 
   TArray<const UCesiumGltfGaussianSplatComponent*> components;
+#pragma region das
+  TArray<TSharedPtr<const FCesiumGltfGaussianSplatData, ESPMode::ThreadSafe>> aSplatData;
+#pragma endregion
   int32 shCoefficientCount = 0;
   int32 splatCount = 0;
 
@@ -624,9 +648,12 @@ bool UCesiumGaussianSplatDataInterface::PerInstanceTick(
     }
 
     components.Add(pSplatComponent);
-    shCoefficientCount +=
-        pSplatComponent->Data.NumCoefficients * pSplatComponent->Data.NumSplats;
-    splatCount += pSplatComponent->Data.NumSplats;
+#pragma region das
+    const auto& pSplatData = pSplatComponent->GetSplatData();
+    aSplatData.Add(pSplatData);
+    shCoefficientCount += pSplatData->NumCoefficients * pSplatData->NumSplats;
+    splatCount += pSplatData->NumSplats;
+#pragma endregion
   }
 
   FNiagaraDataInterfaceProxyCesiumGaussianSplats* RT_Proxy =
@@ -637,11 +664,15 @@ bool UCesiumGaussianSplatDataInterface::PerInstanceTick(
 
     pData->SplatsFence.reset();
     ENQUEUE_RENDER_COMMAND(FUpdateGaussianSplatBuffers)
-    ([RT_Proxy, components, shCoefficientCount, splatCount](
+#pragma region das
+    ([RT_Proxy, aSplatData = MoveTemp(aSplatData), shCoefficientCount, splatCount](
+#pragma endregion
          FRHICommandListImmediate& RHICmdList) {
       updatePerSplatData(
           RHICmdList,
-          components,
+#pragma region das
+          aSplatData,
+#pragma endregion
           shCoefficientCount,
           splatCount,
           *RT_Proxy);

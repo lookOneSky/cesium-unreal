@@ -24,7 +24,9 @@ FBox CalculateBounds(
   for (const UCesiumGltfGaussianSplatComponent* Component : Components) {
     check(Component);
     const FTransform& ComponentTransform = Component->GetComponentTransform();
-    const FBox& ActorBounds = Component->Data.Bounds;
+#pragma region das
+    const FBox& ActorBounds = Component->GetSplatData()->Bounds;
+#pragma endregion
     FBox TransformedBounds{
         ComponentTransform.TransformPosition(ActorBounds.Min),
         ComponentTransform.TransformPosition(ActorBounds.Max)};
@@ -150,8 +152,17 @@ void UCesiumGaussianSplatSubsystem::Deinitialize() {
 void UCesiumGaussianSplatSubsystem::RegisterSplat(
     UCesiumGltfGaussianSplatComponent* Component) {
   check(Component);
+#pragma region das
+  const auto& pSplatData = Component->GetSplatData();
+  if (!pSplatData)
+  {
+    return;
+  }
+#pragma endregion
   this->SplatComponents.Add(Component);
-  this->_splatCount += Component->Data.NumSplats;
+#pragma region das
+  this->_splatCount += pSplatData->NumSplats;
+#pragma endregion
   this->makeInterfaceDirty();
 }
 
@@ -159,7 +170,12 @@ void UCesiumGaussianSplatSubsystem::UnregisterSplat(
     UCesiumGltfGaussianSplatComponent* Component) {
   check(Component);
   this->SplatComponents.Remove(Component);
-  this->_splatCount -= Component->Data.NumSplats;
+#pragma region das
+  if (const auto& pSplatData = Component->GetSplatData())
+  {
+    this->_splatCount -= pSplatData->NumSplats;
+  }
+#pragma endregion
   this->makeInterfaceDirty();
 }
 

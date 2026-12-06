@@ -120,8 +120,16 @@ public:
 
   virtual void BeginDestroy() override;
 
-  /**
-   * The gaussian splat data that will be used to render this component.
-   */
-  FCesiumGltfGaussianSplatData Data;
+#pragma region das
+  void SetSplatData(TUniquePtr<FCesiumGltfGaussianSplatData>&& pSplatData)
+  {
+    this->mSplatData = MakeShareable(pSplatData.Release());
+  }
+
+  const TSharedPtr<const FCesiumGltfGaussianSplatData, ESPMode::ThreadSafe>& GetSplatData() const { return this->mSplatData; }
+
+private:
+  // Keep the decoded data alive until any queued upload is finished.
+  TSharedPtr<const FCesiumGltfGaussianSplatData, ESPMode::ThreadSafe> mSplatData;
+#pragma endregion
 };
