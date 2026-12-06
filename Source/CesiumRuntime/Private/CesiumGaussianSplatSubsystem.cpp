@@ -315,7 +315,9 @@ void UCesiumGaussianSplatSubsystem::Tick(float DeltaTime) {
   }
 
 #pragma region das
-  // Preview platform changes re-register components and stop the splat system.
+  // 切换预览平台可能触发组件重新注册。Niagara 在 OnUnregister() 中
+  // 清除激活标志，组件重新注册后可能仍未激活。等 Niagara 和 GPU 渲染
+  // 就绪后，再尝试激活高斯泼溅系统。
   static const IConsoleVariable* pAllowGPUParticles =
       IConsoleManager::Get().FindConsoleVariable(TEXT("fx.NiagaraAllowGPUParticles"));
   static const IConsoleVariable* pAllowComputeShaders =
@@ -335,6 +337,7 @@ void UCesiumGaussianSplatSubsystem::Tick(float DeltaTime) {
       this->_pNiagaraComponent->Activate();
       if (this->_pNiagaraComponent->IsActive())
       {
+        // 激活成功后标记缓冲区待更新。组件保持激活时，后续帧会跳过此分支。
         this->makeInterfaceDirty();
       }
     }
