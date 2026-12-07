@@ -382,6 +382,16 @@ public:
       meta = (ClampMin = 0.0))
   double MaximumScreenSpaceError = 16.0;
 
+#pragma region das
+  // Load the first renderable tile on each branch regardless of camera distance.
+  UPROPERTY(
+      EditAnywhere,
+      BlueprintReadWrite,
+      Category = "Cesium|Level of Detail",
+      meta = (DisplayName = "Load Only LOD0"))
+  bool LoadOnlyLod0 = false;
+#pragma endregion
+
   /**
    * Scale Level-of-Detail by Display DPI. This increases the performance for
    * mobile devices and high DPI screens.

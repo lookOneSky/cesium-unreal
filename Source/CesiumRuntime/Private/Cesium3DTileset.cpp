@@ -1138,6 +1138,9 @@ void ACesium3DTileset::LoadTileset() {
   this->LoadProgress = 0;
 
   Cesium3DTilesSelection::TilesetOptions options;
+#pragma region das
+  options.loadOnlyLod0 = this->LoadOnlyLod0;
+#pragma endregion
 
   options.ellipsoid = pNativeEllipsoid;
 
@@ -2199,6 +2202,15 @@ static void updateTileFades(const auto& tiles, bool fadingIn) {
 // Called every frame
 void ACesium3DTileset::Tick(float DeltaTime) {
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::TilesetTick)
+
+#pragma region das
+  // Clear the previous mode's tile selection and load queues when switching.
+  if (this->_pTileset &&
+      this->_pTileset->getOptions().loadOnlyLod0 != this->LoadOnlyLod0)
+  {
+    this->_destroyOnNextTick = true;
+  }
+#pragma endregion
 
   if (this->_destroyOnNextTick) {
     this->DestroyTileset();
