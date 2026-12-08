@@ -1284,6 +1284,11 @@ public:
     return this->_pTileset.Get();
   }
 
+#pragma region das
+  // 判断当前设置是否允许预加载并保留各分支的 LOD0。
+  bool ShouldPreloadLod0() const;
+#pragma endregion
+
   // AActor overrides (some or most of them should be protected)
   virtual bool ShouldTickIfViewportsOnly() const override;
   virtual void Tick(float DeltaTime) override;
@@ -1417,6 +1422,9 @@ private:
    */
   void updateTilesetOptionsFromProperties();
 
+#pragma region das
+#pragma endregion
+
   /**
    * Update all the "_last..." fields of this instance based
    * on the given ViewUpdateResult, printing a log message
@@ -1522,6 +1530,10 @@ protected:
   uint32_t _lastTilesOccluded;
   uint32_t _lastTilesWaitingForOcclusionResults;
   uint32_t _lastMaxDepthVisited;
+
+#pragma region das
+  FString mstrLastRenderedTileLevels; // 本瓦块集上次输出的渲染深度分布。
+#pragma endregion
 
   std::chrono::high_resolution_clock::time_point _startTime;
 

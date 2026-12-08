@@ -16,6 +16,23 @@
  * Stores the data (positions, orientations, colors, etc) needed to render a
  * gaussian splat glTF.
  */
+#pragma region das
+/**
+ * 按 SoA 布局存储单个 glTF MeshPrimitive 的高斯椭球数据，不含 UV、法线和索引。
+ * 第 i 个高斯椭球（0 <= i < NumSplats）的数据构成及 CPU 占用大小：
+ * - Positions[i*4 .. i*4+3]   : 16 B (4 float)，中心位置 XYZW（本地空间，Y 取反并乘 positionScaleFactor，W=0，对应 POSITION）
+ * - Scales[i*4 .. i*4+3]      : 16 B (4 float)，三轴缩放 XYZW（乘 positionScaleFactor，W=0，对应 KHR_gaussian_splatting:SCALE）
+ * - Orientations[i*4 .. i*4+3]: 16 B (4 float)，旋转四元数 XYZW（Y 取反并归一化，对应 KHR_gaussian_splatting:ROTATION）
+ * - Colors[i*4 .. i*4+3]      : 16 B (4 float)，基础颜色与透明度 RGBA（[0,1]，对应 COLOR_0）
+ * - SphericalHarmonics[(i*NumCoefficients + k)*4 .. +3]:
+ *     NumCoefficients * 16 B（每系数 4 float、W=0，k < NumCoefficients，依次存放 1~3 阶 KHR_gaussian_splatting:SH_DEGREE_{1..3}_COEF_*）
+ * 单球总大小（CPU）= 64 + NumCoefficients * 16 字节（GPU Buffer 另加 TileIndices 4 B/球）：
+ * - 0 阶 SH（NumCoefficients = 0 ）:  64 B (16 float) | GPU:  68 B
+ * - 1 阶 SH（NumCoefficients = 3 ）: 112 B (28 float) | GPU: 116 B
+ * - 2 阶 SH（NumCoefficients = 8 ）: 192 B (48 float) | GPU: 196 B
+ * - 3 阶 SH（NumCoefficients = 15）: 304 B (76 float) | GPU: 308 B
+ */
+#pragma endregion
 USTRUCT()
 struct FCesiumGltfGaussianSplatData {
   GENERATED_BODY()
@@ -121,6 +138,9 @@ public:
   virtual void BeginDestroy() override;
 
 #pragma region das
+  // 当前 Tileset 开启 Keep LOD0 时，保留每条分支首个可绘制瓦块。
+  bool ShouldKeepLod0Resident() const;
+
   void SetSplatData(TUniquePtr<FCesiumGltfGaussianSplatData>&& pSplatData)
   {
     this->mSplatData = MakeShareable(pSplatData.Release());

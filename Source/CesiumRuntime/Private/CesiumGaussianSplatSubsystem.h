@@ -4,6 +4,9 @@
 
 #include "CoreMinimal.h"
 #include "UObject/Interface.h"
+#pragma region das
+#include "CesiumGaussianSplatRenderer.h"
+#pragma endregion
 
 #include "NiagaraComponent.h"
 #include "NiagaraSystem.h"
@@ -15,11 +18,9 @@
 
 #include "CesiumGaussianSplatSubsystem.generated.h"
 
-/**
- * A singleton actor attached to the Niagara system spawned to render gaussian
- * splats, allowing us to ensure that only one system exists in a UWorld at any
- * given time.
- */
+#pragma region das
+/** 持有同一世界的前后台 Niagara 组件。 */
+#pragma endregion
 UCLASS(Transient)
 class ACesiumGaussianSplatActor : public AActor {
   GENERATED_BODY()
@@ -50,6 +51,11 @@ public:
    */
   void UnregisterSplat(UCesiumGltfGaussianSplatComponent* Component);
 
+#pragma region das
+  // 查询当前 Niagara 实例是否已使用该组件的数据完成模拟。
+  bool HasPresentedSplat(const UCesiumGltfGaussianSplatComponent* pComponent) const;
+#pragma endregion
+
   /**
    * Recomputes the bounds of the Niagara system that renders the splats. This
    * should be called when the transforms of any of the registered components
@@ -70,23 +76,9 @@ public:
   TArray<const UCesiumGltfGaussianSplatComponent*> SplatComponents;
 
 private:
-  void reset();
-  void initializeForWorld(UWorld& InWorld);
-  void makeInterfaceDirty(bool tilesOnly = false);
-
-  UCesiumGaussianSplatDataInterface* getDataInterface() const;
-
 #pragma region das
-  // The world owns these objects; cached references must not outlive them.
-  TWeakObjectPtr<UNiagaraComponent> _pNiagaraComponent;
-  TWeakObjectPtr<ACesiumGaussianSplatActor> _pNiagaraActor;
-  TWeakObjectPtr<UWorld> _pLastCreatedWorld;
+  // 渲染器管理渲染状态，子系统保留组件注册表。
+  TUniquePtr<FCesiumGaussianSplatRenderer> mpRenderer;
 #pragma endregion
   bool _isTickEnabled = false;
-
-  int32 _splatCount = 0;
-  bool _splatInterfaceDirty = true;
-
-  static constexpr TCHAR NiagaraSystemAssetPath[] = TEXT(
-      "/Script/Niagara.NiagaraSystem'/CesiumForUnreal/GaussianSplatting/GaussianSplatSystem.GaussianSplatSystem'");
 };

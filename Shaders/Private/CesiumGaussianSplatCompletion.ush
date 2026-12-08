@@ -1,0 +1,17 @@
+// Copyright 2020-2026 CesiumGS, Inc. and Contributors
+
+// #region das
+#ifndef CESIUM_GAUSSIAN_SPLAT_COMPLETION_USH
+#define CESIUM_GAUSSIAN_SPLAT_COMPLETION_USH
+
+// 只确认有效索引曾在本次模拟中执行；回读 fence 仍等待整次 dispatch 和输出写入完成。
+#define CESIUM_GAUSSIAN_SPLAT_CONFIRM(Index, Enabled, CoverageBuffer) \
+{ \
+  if ((Enabled) != 0) \
+  { \
+    InterlockedOr(CoverageBuffer[(Index) >> 5], 1u << ((Index) & 31)); \
+  } \
+}
+
+#endif
+// #endregion

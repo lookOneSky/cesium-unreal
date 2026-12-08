@@ -16,6 +16,11 @@
 #include "CesiumCustomVersion.h"
 #include "CesiumFeaturesMetadataComponent.h"
 #include "CesiumGltfComponent.h"
+#pragma region das
+#include "CesiumGaussianSplatSubsystem.h"
+#include "CesiumGltfVoxelComponent.h"
+#include <algorithm>
+#pragma endregion
 #include "CesiumGltfPointsSceneProxyUpdater.h"
 #include "CesiumGltfPrimitiveComponent.h"
 #include "CesiumLifetime.h"
@@ -1385,6 +1390,8 @@ void ACesium3DTileset::DestroyTileset() {
   // This would crash in Tick() when if refresh events were triggered
   // frequently.
   this->_tilesToHideNextFrame.clear();
+#pragma region das
+#pragma endregion
 
   if (!this->_pTileset) {
     return;
@@ -1866,6 +1873,106 @@ void removeVisibleTilesFromList(
   }
 }
 
+#pragma region das
+using FSelectionTile = Cesium3DTilesSelection::Tile;
+
+// 结构节点无需绘制；模型必须具备实际绘制资源，高斯瓦块还需已在共享 Niagara 实例中呈现。
+bool isReplacementReady(const FSelectionTile& tile, const UCesiumGaussianSplatSubsystem* pSplats)
+{
+  if (tile.getState() != Cesium3DTilesSelection::TileLoadState::Done)
+  {
+    return false;
+  }
+  const auto* pContent = tile.getContent().getRenderContent();
+  if (!pContent)
+  {
+    return true;
+  }
+  const auto* pGltf = static_cast<const UCesiumGltfComponent*>(pContent->getRenderResources());
+  if (!IsValid(pGltf) || !pGltf->IsVisible() || pContent->getLodTransitionFadePercentage() < 1.0f)
+  {
+    return false;
+  }
+  bool bHasDrawableContent = false;
+  for (const USceneComponent* pChild : pGltf->GetAttachChildren())
+  {
+    if (const auto* pSplat = Cast<UCesiumGltfGaussianSplatComponent>(pChild))
+    {
+      if (!pSplats || !pSplats->HasPresentedSplat(pSplat))
+      {
+        return false;
+      }
+      bHasDrawableContent = true;
+    }
+    else if (const auto* pMesh = Cast<UStaticMeshComponent>(pChild))
+    {
+#if ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8
+      if (!pMesh->GetSceneProxy())
+#else
+      if (!pMesh->SceneProxy)
+#endif
+      {
+        return false;
+      }
+      bHasDrawableContent = true;
+    }
+    else if (Cast<UCesiumGltfVoxelComponent>(pChild))
+    {
+      // 体素瓦块由瓦块集共用的渲染器绘制。
+      bHasDrawableContent = true;
+    }
+  }
+  return bHasDrawableContent;
+}
+
+// 仅在替代资源尚未就绪的 REPLACE 分支上保留旧瓦块，维持当前画面覆盖。
+TSet<const FSelectionTile*> findTilesWaitingForReplacement(const Cesium3DTilesSelection::ViewUpdateResult& result, const std::vector<FSelectionTile::ConstPointer>& tilesToHide)
+{
+  TSet<const FSelectionTile*> unreadyTiles;
+  TSet<const FSelectionTile*> keepVisible;
+  const auto* pSplats = UCesiumGaussianSplatSubsystem::Get();
+  for (const auto& pTile : result.tilesToRenderThisFrame)
+  {
+    if (isReplacementReady(*pTile, pSplats))
+    {
+      continue;
+    }
+    unreadyTiles.Add(pTile.get());
+    for (const FSelectionTile* pParent = pTile->getParent(); pParent; pParent = pParent->getParent())
+    {
+      if (pParent->getRefine() == Cesium3DTilesSelection::TileRefine::Replace)
+      {
+        keepVisible.Add(pParent);
+      }
+    }
+  }
+  if (!unreadyTiles.IsEmpty())
+  {
+    // 拉远时，保留即将隐藏的后代，直到新选中的父瓦块可以提供覆盖。
+    const auto retainUntilParentReady = [&](const FSelectionTile::ConstPointer& pOutgoing)
+    {
+      for (const FSelectionTile* pParent = pOutgoing->getParent(); pParent; pParent = pParent->getParent())
+      {
+        if (unreadyTiles.Contains(pParent) && pParent->getRefine() == Cesium3DTilesSelection::TileRefine::Replace)
+        {
+          keepVisible.Add(pOutgoing.get());
+          break;
+        }
+      }
+    };
+    for (const auto& pTile : tilesToHide)
+    {
+      retainUntilParentReady(pTile);
+    }
+    for (const auto& pTile : result.tilesFadingOut)
+    {
+      retainUntilParentReady(pTile);
+    }
+  }
+  return keepVisible;
+}
+#pragma endregion
+
 /**
  * @brief Hides the visual representations of the given tiles.
  *
@@ -1875,13 +1982,21 @@ void removeVisibleTilesFromList(
  *
  * @param tiles The tiles to hide
  */
-void hideTiles(
-    const std::vector<Cesium3DTilesSelection::Tile::ConstPointer>& tiles) {
+#pragma region das
+// 隐藏已退出选择的瓦块，同时保留仍需提供临时覆盖的瓦块。
+void hideTiles(std::vector<FSelectionTile::ConstPointer>& tiles, const TSet<const FSelectionTile*>& keepVisible) {
+#pragma endregion
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::HideTiles)
   forEachRenderableTile(
       tiles,
-      [](const Cesium3DTilesSelection::Tile::ConstPointer& /*pTile*/,
+#pragma region das
+      [&keepVisible](const FSelectionTile::ConstPointer& pTile,
          UCesiumGltfComponent* pGltf) {
+        if (keepVisible.Contains(pTile.get()))
+        {
+          return;
+        }
+#pragma endregion
         if (pGltf->IsVisible()) {
           TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::SetVisibilityFalse)
           pGltf->SetVisibility(false, true);
@@ -1893,6 +2008,10 @@ void hideTiles(
               TEXT("Tile to no longer render does not have a visible Gltf"));
         }
       });
+#pragma region das
+  // 等待替代资源期间持有 native 内容引用，即使缓存预算为零也保留旧覆盖。
+  std::erase_if(tiles, [&](const auto& pTile) { return !keepVisible.Contains(pTile.get()); });
+#pragma endregion
 }
 
 /**
@@ -2049,6 +2168,73 @@ void ACesium3DTileset::updateLastViewUpdateResultState(
   }
 #endif
 
+#pragma region das
+  // 按真实数据根统计本帧渲染深度分布，仅在分布变化时输出日志。
+  if (this->LogSelectionStats)
+  {
+    TMap<int32, int32> mapDepthTileCounts;
+    const Cesium3DTilesSelection::Tile* pNativeRoot =
+        this->_pTileset ? this->_pTileset->getRootTile() : nullptr;
+    const std::string* pRootId = pNativeRoot
+        ? std::get_if<std::string>(&pNativeRoot->getTileID())
+        : nullptr;
+    // 排除 Cesium 自动创建的合成根，保留外部 JSON 引用节点的层级。
+    const bool bHasSyntheticRoot = pNativeRoot &&
+        pNativeRoot->isExternalContent() && pRootId && pRootId->empty() &&
+        pNativeRoot->getChildren().size() == 1;
+
+    forEachRenderableTile(
+        result.tilesToRenderThisFrame,
+        [&mapDepthTileCounts, bHasSyntheticRoot](
+            const Cesium3DTilesSelection::Tile::ConstPointer& pTile,
+            UCesiumGltfComponent* /*pGltf*/)
+        {
+          int32 nDepth = 0;
+          for (const Cesium3DTilesSelection::Tile* pParent = pTile->getParent();
+               pParent;
+               pParent = pParent->getParent())
+          {
+            ++nDepth;
+          }
+          if (bHasSyntheticRoot && nDepth > 0)
+          {
+            --nDepth;
+          }
+          ++mapDepthTileCounts.FindOrAdd(nDepth);
+        });
+
+    mapDepthTileCounts.KeySort(TLess<int32>());
+    FString strRenderedTileLevels;
+    for (const TPair<int32, int32>& pairDepthCount : mapDepthTileCounts)
+    {
+      if (!strRenderedTileLevels.IsEmpty())
+      {
+        strRenderedTileLevels += TEXT(", ");
+      }
+      strRenderedTileLevels += FString::Printf(
+          TEXT("%d:%d"), pairDepthCount.Key, pairDepthCount.Value);
+    }
+    if (strRenderedTileLevels.IsEmpty())
+    {
+      strRenderedTileLevels = TEXT("none");
+    }
+    if (strRenderedTileLevels != this->mstrLastRenderedTileLevels)
+    {
+      this->mstrLastRenderedTileLevels = strRenderedTileLevels;
+      UE_LOG(
+          LogCesium,
+          Display,
+          TEXT("%s: Selected render depths (data root=0, depth:tile count): [%s]"),
+          *this->GetName(),
+          *strRenderedTileLevels);
+    }
+  }
+  else
+  {
+    this->mstrLastRenderedTileLevels.Empty();
+  }
+#pragma endregion
+
   if (!this->LogSelectionStats && !this->LogSharedAssetStats) {
     return;
   }
@@ -2110,9 +2296,10 @@ void ACesium3DTileset::updateLastViewUpdateResultState(
       const Cesium3DTilesSelection::TilesetSharedAssetSystem::ImageDepot&
           imageDepot = *this->_pTileset->getSharedAssetSystem().pImage;
 #pragma region das
+      // 将共享图像资源统计降为普通日志，减少默认显示级别的输出。
       UE_LOG(
           LogCesium,
-          Display,
+          Log,
           TEXT(
               "Images shared asset depot: %zu distinct assets, %zu inactive assets pending deletion (%lld bytes)"),
           imageDepot.getAssetCount(),
@@ -2168,6 +2355,17 @@ void ACesium3DTileset::showTilesToRender(
         if (!pGltf->IsVisible()) {
           TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::SetVisibilityTrue)
           pGltf->SetVisibility(true, true);
+#pragma region das
+          // 组件由隐藏转为可见时，记录对应瓦块标识。
+          const std::string strTileId =
+              Cesium3DTilesSelection::TileIdUtilities::createTileIdString(
+                  pTile->getTileID());
+          UE_LOG(
+              LogCesium,
+              Log,
+              TEXT("Showing tile %s"),
+              UTF8_TO_TCHAR(strTileId.c_str()));
+#pragma endregion
         }
 
 #pragma region das
@@ -2186,18 +2384,39 @@ void ACesium3DTileset::showTilesToRender(
       });
 }
 
-static void updateTileFades(const auto& tiles, bool fadingIn) {
+#pragma region das
+// 仍承担临时覆盖的旧瓦块保持完全可见，其余瓦块按原过渡进度淡入淡出。
+static void updateTileFades(const auto& tiles, bool fadingIn, const TSet<const FSelectionTile*>& keepVisible) {
+#pragma endregion
   forEachRenderableTile(
       tiles,
-      [fadingIn](
+#pragma region das
+      [fadingIn, &keepVisible](
+#pragma endregion
           const Cesium3DTilesSelection::Tile::ConstPointer& pTile,
           UCesiumGltfComponent* pGltf) {
+#pragma region das
+        if (!fadingIn && keepVisible.Contains(pTile.get()))
+        {
+          pGltf->UpdateFade(1.0f, true);
+          return;
+        }
+#pragma endregion
         float percentage = pTile->getContent()
                                .getRenderContent()
                                ->getLodTransitionFadePercentage();
         pGltf->UpdateFade(percentage, fadingIn);
       });
 }
+
+#pragma region das
+// 仅在开启 LOD0 保留、允许正常细化且未进入电影捕获时启用预加载。
+bool ACesium3DTileset::ShouldPreloadLod0() const
+{
+  return !this->LoadOnlyLod0 &&
+         !this->_captureMovieMode && this->_pTileset && this->_pTileset->mbRemainlevel0;
+}
+#pragma endregion
 
 // Called every frame
 void ACesium3DTileset::Tick(float DeltaTime) {
@@ -2301,6 +2520,8 @@ void ACesium3DTileset::Tick(float DeltaTime) {
         ellipsoid));
   }
 
+#pragma region das
+#pragma endregion
   const Cesium3DTilesSelection::ViewUpdateResult* pResult;
   if (this->_captureMovieMode) {
     TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::updateViewOffline)
@@ -2359,7 +2580,17 @@ void ACesium3DTileset::Tick(float DeltaTime) {
   removeVisibleTilesFromList(
       this->_tilesToHideNextFrame,
       pResult->tilesToRenderThisFrame);
-  hideTiles(this->_tilesToHideNextFrame);
+#pragma region das
+  // 严格防空洞时，延迟隐藏尚未被可绘制资源替代的旧瓦块。
+  TSet<const FSelectionTile*> keepVisible;
+  const auto& options = this->_pTileset->getOptions();
+  if (options.forbidHoles && options.mbForbidHolesStrict &&
+      (!this->_tilesToHideNextFrame.empty() || (this->UseLodTransitions && !pResult->tilesFadingOut.empty())))
+  {
+    keepVisible = findTilesWaitingForReplacement(*pResult, this->_tilesToHideNextFrame);
+  }
+  hideTiles(this->_tilesToHideNextFrame, keepVisible);
+#pragma endregion
 
   if (this->_pVoxelRendererComponent) {
     this->_pVoxelRendererComponent->UpdateTiles(
@@ -2367,7 +2598,10 @@ void ACesium3DTileset::Tick(float DeltaTime) {
         pResult->tileScreenSpaceErrorThisFrame);
   }
 
-  _tilesToHideNextFrame.clear();
+#pragma region das
+  // 仍在淡出的瓦块由下方逻辑在过渡完成后重新加入待隐藏队列。
+  std::erase_if(_tilesToHideNextFrame, [&](const auto& pTile) { return pResult->tilesFadingOut.contains(pTile); });
+#pragma endregion
   for (const Cesium3DTilesSelection::Tile::ConstPointer& pTile :
        pResult->tilesFadingOut) {
     const Cesium3DTilesSelection::TileRenderContent* pRenderContent =
@@ -2383,8 +2617,11 @@ void ACesium3DTileset::Tick(float DeltaTime) {
 
   if (this->UseLodTransitions) {
     TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::UpdateTileFades)
-    updateTileFades(pResult->tilesToRenderThisFrame, true);
-    updateTileFades(pResult->tilesFadingOut, false);
+#pragma region das
+    // 淡出时同样保留临时覆盖，避免替代资源就绪前出现空洞。
+    updateTileFades(pResult->tilesToRenderThisFrame, true, keepVisible);
+    updateTileFades(pResult->tilesFadingOut, false, keepVisible);
+#pragma endregion
   }
 
   this->UpdateLoadStatus();

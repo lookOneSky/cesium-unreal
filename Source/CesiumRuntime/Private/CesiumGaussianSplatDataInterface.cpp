@@ -2,7 +2,9 @@
 
 #include "CesiumGaussianSplatDataInterface.h"
 
-#include "CesiumGaussianSplatSubsystem.h"
+#pragma region das
+#include "CesiumGaussianSplatCompletion.h"
+#pragma endregion
 #include "CesiumGltfGaussianSplatComponent.h"
 #include "CesiumRuntime.h"
 
@@ -19,6 +21,9 @@
 #include "NiagaraCompileHashVisitor.h"
 #include "NiagaraComponent.h"
 #include "NiagaraDataInterface.h"
+#pragma region das
+#include "NiagaraGPUSystemTick.h"
+#pragma endregion
 #include "NiagaraRenderer.h"
 #include "NiagaraShaderParametersBuilder.h"
 #include "NiagaraSystemInstance.h"
@@ -33,6 +38,20 @@ const FString ComputeSplatFunctionName = TEXT("ComputeSplat");
 
 FNiagaraDataInterfaceProxyCesiumGaussianSplats::
     ~FNiagaraDataInterfaceProxyCesiumGaussianSplats() {
+#pragma region das
+  this->ReleaseBuffers();
+}
+
+void FNiagaraDataInterfaceProxyCesiumGaussianSplats::ReleaseBuffers()
+{
+  // 先使延迟回读失效，再释放确认对象和本批输入缓冲区。
+  if (this->mpCompletion)
+  {
+    this->mpCompletion->Invalidate();
+  }
+  this->mpCompletion.Reset();
+  this->DispatchConfirmation.Reset();
+#pragma endregion
   this->TileIndicesBuffer.Release();
   this->TileTransformsBuffer.Release();
   this->SplatSHDegreesBuffer.Release();
@@ -43,12 +62,42 @@ FNiagaraDataInterfaceProxyCesiumGaussianSplats::
   this->SHNonZeroCoeffsBuffer.Release();
 }
 
+#pragma region das
+void FNiagaraDataInterfaceProxyCesiumGaussianSplats::PostStage(const FNDIGpuComputePostStageContext& Context)
+{
+  // ComputeSplat 的 out 参数由 Niagara 生成代码写入 Particles.Position / Color / SpriteSize / SpriteRotation，
+  // 再经 StoreUpdateVariables -> OutputDataFloat 写入 Niagara 粒子 GPU Buffer（UAV）。
+  // 本回调返回后，引擎通过 SwapGPU / SetDataToRender 选定渲染数据，
+  // Sprite Renderer 以 SRV 读取这些粒子属性并绘制。
+  // 计算结果直接留在 GPU；本接口的 PositionsBuffer / ColorsBuffer 等保存原始输入。
+  // 此处只安排完成检测，不将粒子属性回读到 CPU 或重新上传。
+  if (this->mpCompletion)
+  {
+    this->mpCompletion->PostStage(Context);
+  }
+}
+#pragma endregion
+
 namespace {
+#pragma region das
+// 在游戏线程保存变换与可见性快照，渲染命令不再访问组件对象。
+struct FCesiumGaussianSplatTileTransform
+{
+  glm::mat4 Matrix;
+  FTransform ComponentToWorld;
+  bool Visible;
+};
+#pragma endregion
+
 void updateTileTransforms(
     FRHICommandListImmediate& RHICmdList,
-    const TArray<const UCesiumGltfGaussianSplatComponent*>& Components,
+#pragma region das
+    const TArray<FCesiumGaussianSplatTileTransform>& Transforms,
+#pragma endregion
     FReadBuffer& Buffer) {
-  if (Components.IsEmpty()) {
+#pragma region das
+  if (Transforms.IsEmpty()) {
+#pragma endregion
     Buffer.Release();
     return;
   }
@@ -66,7 +115,9 @@ void updateTileTransforms(
   // 9: Tile rotation
   const int32 vectorsPerComponent = 10;
 
-  const int32 totalVectorCount = Components.Num() * vectorsPerComponent;
+#pragma region das
+  const int32 totalVectorCount = Transforms.Num() * vectorsPerComponent;
+#pragma endregion
   const uint32 requiredByteLength = totalVectorCount * sizeof(FVector4f);
 
   if (Buffer.NumBytes != requiredByteLength) {
@@ -87,14 +138,15 @@ void updateTileTransforms(
       requiredByteLength,
       EResourceLockMode::RLM_WriteOnly));
 
-  for (int32 i = 0; i < Components.Num(); i++) {
-    const UCesiumGltfGaussianSplatComponent* pComponent = Components[i];
-    check(pComponent);
-
+#pragma region das
+  for (int32 i = 0; i < Transforms.Num(); i++) {
+#pragma endregion
     const int32 Offset = i * vectorsPerComponent;
 
-    glm::mat4 tileMatrix(pComponent->GetMatrix());
-    const FTransform& componentToWorld = pComponent->GetComponentToWorld();
+#pragma region das
+    const glm::mat4& tileMatrix = Transforms[i].Matrix;
+    const FTransform& componentToWorld = Transforms[i].ComponentToWorld;
+#pragma endregion
     FVector tileScale = componentToWorld.GetScale3D();
     FQuat tileRotation = componentToWorld.GetRotation();
     tileRotation.Normalize();
@@ -121,7 +173,9 @@ void updateTileTransforms(
         tileMatrix[2][3],
         tileMatrix[3][3]);
 
-    glm::dmat4 inverseTileMatrix(glm::inverse(pComponent->GetMatrix()));
+#pragma region das
+    glm::dmat4 inverseTileMatrix(glm::inverse(tileMatrix));
+#pragma endregion
     pBufferData[Offset + 4] = FVector4f(
         inverseTileMatrix[0][0],
         inverseTileMatrix[1][0],
@@ -143,12 +197,15 @@ void updateTileTransforms(
         inverseTileMatrix[2][3],
         inverseTileMatrix[3][3]);
 
-    float visibility = pComponent->IsVisible() ? 1.0f : 0.0f;
+#pragma region das
+#pragma endregion
     pBufferData[Offset + 8] = FVector4f(
         static_cast<float>(tileScale.X),
         static_cast<float>(tileScale.Y),
         static_cast<float>(tileScale.Z),
-        visibility);
+#pragma region das
+        Transforms[i].Visible ? 1.0f : 0.0f);
+#pragma endregion
 
     pBufferData[Offset + 9] = FVector4f(
         static_cast<float>(tileRotation.X),
@@ -183,7 +240,9 @@ void updatePerSplatData(
 
   const int32 requiredPositionBytes = SplatCount * sizeof(FVector4f);
   const int32 requiredDegreesBytes = Components.Num() * 3 * sizeof(uint32);
-  const int32 requiredShCoeffBytes = ShCoefficientCount * 2 * sizeof(float);
+#pragma region das
+  const int32 requiredShCoeffBytes = ShCoefficientCount * sizeof(FVector4f);
+#pragma endregion
 
   if (Proxy.PositionsBuffer.NumBytes != requiredPositionBytes) {
     Proxy.PositionsBuffer.Release();
@@ -221,16 +280,8 @@ void updatePerSplatData(
         EPixelFormat::PF_A32B32G32R32F,
         BUF_Static);
 
-    if (ShCoefficientCount > 0) {
-      Proxy.SHNonZeroCoeffsBuffer.Initialize(
-          RHICmdList,
-          TEXT(
-              "FNiagaraDataInterfaceProxyCesiumGaussianSplat_SHNonZeroCoeffsBuffer"),
-          sizeof(FVector4f),
-          ShCoefficientCount,
-          EPixelFormat::PF_A32B32G32R32F,
-          BUF_Static);
-    }
+#pragma region das
+#pragma endregion
     Proxy.TileIndicesBuffer.Initialize(
         RHICmdList,
         TEXT(
@@ -334,8 +385,8 @@ void updatePerSplatData(
 #pragma region das
         SplatData.Colors.GetData(),
         SplatData.Colors.Num() * sizeof(float));
+    if (SplatData.NumCoefficients > 0) {
 #pragma endregion
-    if (ShCoefficientCount > 0) {
       FPlatformMemory::Memcpy(
           reinterpret_cast<void*>(
               pSHNonZeroCoeffsBuffer + coeffCountWritten * 4),
@@ -390,6 +441,29 @@ void UCesiumGaussianSplatDataInterface::GetParameterDefinitionHLSL(
     const FNiagaraDataInterfaceGPUParamInfo& ParamInfo,
     FString& OutHLSL) {
   UNiagaraDataInterface::GetParameterDefinitionHLSL(ParamInfo, OutHLSL);
+#pragma region das
+  /*
+   * 以下以 GS 为示例前缀，实际前缀为 Niagara 传入的 ParamInfo.DataInterfaceHLSLSymbol。
+   *
+   * int GS_SplatBufferCount;         // 高斯点数量，用于检查索引是否越界
+   * int GS_CoverageEnabled;          // 是否记录高斯点已被处理
+   * RWBuffer<uint> GS_Coverage;      // 记录处理情况的位图
+   *
+   * Buffer<uint> GS_TileIndices;      // 每个高斯点属于哪个瓦片
+   * Buffer<float4> GS_TileTransforms; // 每个瓦片的变换、缩放、旋转等数据
+   *
+   * Buffer<float4> GS_Positions;    // 每个高斯点的位置
+   * Buffer<float4> GS_Scales;       // 每个高斯点的缩放
+   * Buffer<float4> GS_Orientations; // 每个高斯点的旋转四元数
+   * Buffer<float4> GS_Colors;       // 每个高斯点的基础颜色
+   *
+   * Buffer<uint> GS_SplatSHDegrees;    // 球谐系数的数量、偏移等索引信息
+   * Buffer<float4> GS_SHNonZeroCoeffs; // 根据观察方向调整颜色所用的球谐系数
+   */
+  OutHLSL.Appendf(TEXT("int %s_SplatBufferCount;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
+  OutHLSL.Appendf(TEXT("int %s_CoverageEnabled;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
+  OutHLSL.Appendf(TEXT("RWBuffer<uint> %s_Coverage;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
+#pragma endregion
   OutHLSL.Appendf(
       TEXT("Buffer<uint> %s%s;\n"),
       *ParamInfo.DataInterfaceHLSLSymbol,
@@ -453,6 +527,11 @@ bool UCesiumGaussianSplatDataInterface::GetFunctionHLSL(
     FFileHelper::LoadFileToString(ShaderTemplate, *Path);
 
     const TMap<FString, FStringFormatArg> ArgsBounds = {
+#pragma region das
+        {TEXT("SplatBufferCount"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_SplatBufferCount"))},
+        {TEXT("CoverageEnabled"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_CoverageEnabled"))},
+        {TEXT("Coverage"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_Coverage"))},
+#pragma endregion
         {TEXT("FunctionName"), FStringFormatArg(FunctionInfo.InstanceName)},
         {TEXT("IndicesBuffer"),
          FStringFormatArg(
@@ -477,6 +556,10 @@ bool UCesiumGaussianSplatDataInterface::GetFunctionHLSL(
          FStringFormatArg(
              ParamInfo.DataInterfaceHLSLSymbol + TEXT("_Positions"))}};
 
+#pragma region das
+    // GetFunctionHLSL 在编译期生成 HLSL 源码字符串；返回 bool 表示函数代码是否生成成功。
+    // 运行时 ComputeSplat 的计算结果通过 out 参数输出，与此处的 OutHLSL 字符串不同。
+#pragma endregion
     OutHLSL += FString::Format(*ShaderTemplate, ArgsBounds);
   } else {
     return false;
@@ -489,6 +572,10 @@ bool UCesiumGaussianSplatDataInterface::AppendCompileHash(
     FNiagaraCompileHashVisitor* InVisitor) const {
   bool bSuccess = UNiagaraDataInterface::AppendCompileHash(InVisitor);
   bSuccess &= InVisitor->UpdateShaderParameters<FGaussianSplatShaderParams>();
+#pragma region das
+  // 检测模板变更时同步失效 Niagara GPU 编译缓存。
+  bSuccess &= FCesiumGaussianSplatCompletion::AppendCompileHash(InVisitor);
+#pragma endregion
   return bSuccess;
 }
 
@@ -510,6 +597,15 @@ void UCesiumGaussianSplatDataInterface::GetFunctions(
   Sig.Inputs.Add(FNiagaraVariable(
       FNiagaraTypeDefinition::GetVec3Def(),
       TEXT("CameraPosition")));
+#pragma region das
+  // ComputeSplat 输出每个高斯点的渲染属性：
+  // OutPosition.xyz -> Particles.Position：三维位置。
+  // OutColor -> Particles.Color：RGBA 颜色和透明度。
+  // OutSpriteSize -> Particles.SpriteSize：精灵宽高。
+  // OutSpriteRotation -> Particles.SpriteRotation：旋转角度，单位为度。
+  // Niagara 脚本将这些属性写入自身管理的粒子数据 GPU Buffer，供 Sprite Renderer 读取，不输出纹理。
+  // 本数据接口的 PositionsBuffer、ColorsBuffer 等保存原始输入，与上述粒子输出缓冲区不同。
+#pragma endregion
   Sig.Outputs.Add(FNiagaraVariable(
       FNiagaraTypeDefinition::GetVec4Def(),
       TEXT("OutPosition")));
@@ -543,6 +639,11 @@ void UCesiumGaussianSplatDataInterface::SetShaderParameters(
 
   auto& DIProxy =
       Context.GetProxy<FNiagaraDataInterfaceProxyCesiumGaussianSplats>();
+#pragma region das
+  // Niagara 为模拟 Pass 设置参数时，将已上传的原始点 Buffer 以 SRV 绑定给 Compute Shader。
+  // 此处绑定的是输入数据；粒子输出 Buffer 的 UAV 由 Niagara 调度器负责绑定。
+  Params->SplatBufferCount = DIProxy.TileIndicesBuffer.NumBytes / sizeof(uint32);
+#pragma endregion
   Params->TileIndices =
       FNiagaraRenderer::GetSrvOrDefaultUInt(DIProxy.TileIndicesBuffer.SRV);
   Params->TileTransforms =
@@ -559,6 +660,24 @@ void UCesiumGaussianSplatDataInterface::SetShaderParameters(
       DIProxy.SHNonZeroCoeffsBuffer.SRV);
   Params->SplatSHDegrees =
       FNiagaraRenderer::GetSrvOrDefaultUInt(DIProxy.SplatSHDegreesBuffer.SRV);
+#pragma region das
+  // 旧的 GPU tick 可能在恢复模拟后才调度；核对批次、实例和模拟帧再确认。
+  auto& pConfirmation = DIProxy.DispatchConfirmation;
+  if (pConfirmation && pConfirmation->FirstTick != INDEX_NONE &&
+      Context.GetSystemInstanceID() == pConfirmation->SystemInstanceId &&
+      DIProxy.PositionsBuffer.SRV.IsValid() && Context.IsResourceBound(&Params->Positions))
+  {
+    const uint8* pSystemParameters = Context.GetSystemTick().SystemParamData;
+    if (pSystemParameters &&
+        reinterpret_cast<const FNiagaraSystemParameters*>(pSystemParameters)->EngineTickCount >= pConfirmation->FirstTick)
+    {
+      pConfirmation->Bound.Store(true);
+      pConfirmation.Reset();
+    }
+  }
+  // 为符合实例、Tick 和阶段条件的本次模拟准备 Coverage UAV，记录各合法点索引是否被处理。
+  FCesiumGaussianSplatCompletion::BindShaderParameters(Context, *Params, DIProxy.mpCompletion);
+#pragma endregion
 }
 
 void UCesiumGaussianSplatDataInterface::PostInitProperties() {
@@ -579,10 +698,14 @@ bool UCesiumGaussianSplatDataInterface::InitPerInstanceData(
   FNDICesiumGaussianSplats_InstanceData* pInstData =
       new (PerInstanceData) FNDICesiumGaussianSplats_InstanceData();
 
-  // By design, only one Niagara system for rendering splats should exist per
-  // world. If this check fails, something went wrong.
+#pragma region das
+  // 每个 Component 使用独立 DI；同一个 DI 在一个世界中只能拥有一个实例。
+#pragma endregion
   check(!this->_worldToProxyData.Contains(SystemInstance->GetWorld()));
   this->_worldToProxyData.Emplace(SystemInstance->GetWorld(), pInstData);
+#pragma region das
+  this->MarkDirty();
+#pragma endregion
   return true;
 }
 
@@ -594,109 +717,127 @@ void UCesiumGaussianSplatDataInterface::DestroyPerInstanceData(
 
   FNDICesiumGaussianSplats_InstanceData* pInstData =
       static_cast<FNDICesiumGaussianSplats_InstanceData*>(PerInstanceData);
-  pInstData->~FNDICesiumGaussianSplats_InstanceData();
-}
-
-/**
- * When this function returns true, the per-instance data is destroyed and
- * reinitialized. (see NiagaraSystemInstance.cpp)
- *
- * Most DataInterface implementations return false unless something went wrong
- * (e.g. null pointers, uninitialized instance data), in which case it returns
- * true.
- */
-bool UCesiumGaussianSplatDataInterface::PerInstanceTick(
-    void* PerInstanceData,
-    FNiagaraSystemInstance* SystemInstance,
-    float DeltaSeconds) {
-  check(SystemInstance);
-
-  FNDICesiumGaussianSplats_InstanceData* pData =
-      (FNDICesiumGaussianSplats_InstanceData*)PerInstanceData;
-  UCesiumGaussianSplatSubsystem* pSplatSystem =
-      UCesiumGaussianSplatSubsystem::Get();
-  UWorld* pWorld = this->GetWorld();
-
-  if (!pData || !IsValid(pSplatSystem) || !IsValid(pWorld)) {
-    return true;
+#pragma region das
+  if (pInstData->mpCompletion)
+  {
+    pInstData->mpCompletion->Invalidate();
   }
+#pragma endregion
+  pInstData->~FNDICesiumGaussianSplats_InstanceData();
+#pragma region das
+  // 最后一个世界实例销毁后，在渲染线程释放代理持有的输入与确认对象。
+  if (this->_worldToProxyData.IsEmpty())
+  {
+    FNiagaraDataInterfaceProxyCesiumGaussianSplats* pProxy =
+        this->GetProxyAs<FNiagaraDataInterfaceProxyCesiumGaussianSplats>();
+    ENQUEUE_RENDER_COMMAND(FClearCesiumGaussianSplatBuffers)
+    ([pProxy](FRHICommandListImmediate&)
+    {
+      pProxy->ReleaseBuffers();
+    });
+  }
+}
+#pragma endregion
 
-  bool isUpdatingMatrices =
-      pData->MatricesFence && !pData->MatricesFence->IsFenceComplete();
-  bool isUpdatingSplats =
-      pData->SplatsFence && !pData->SplatsFence->IsFenceComplete();
-  if (!this->IsDirty() || isUpdatingMatrices || isUpdatingSplats) {
-    // Skip early if render commands from a previous tick are still in progress,
-    // or if there is otherwise nothing to be done.
+#pragma region das
+bool UCesiumGaussianSplatDataInterface::QueueUpdateForWorld(
+    UWorld* pWorld,
+    const TArray<const UCesiumGltfGaussianSplatComponent*>& aResidentComponents,
+    const TSet<FObjectKey>& visibleComponents,
+    int32 iSplatCount)
+{
+  FNDICesiumGaussianSplats_InstanceData** ppData = this->_worldToProxyData.Find(pWorld);
+  // 可见性命令可以紧跟正在上传的同一组槽，新 fence 覆盖此前排队的渲染命令。
+  if (!ppData || !this->IsDirty() || (this->_splatsDirty && this->IsUpdatingForWorld(pWorld)))
+  {
     return false;
   }
 
-  TArray<const UCesiumGltfGaussianSplatComponent*> components;
-#pragma region das
-  TArray<TSharedPtr<const FCesiumGltfGaussianSplatData, ESPMode::ThreadSafe>> aSplatData;
-#pragma endregion
-  int32 shCoefficientCount = 0;
-  int32 splatCount = 0;
-
-  // In PIE mode, components can belong to different worlds. This pre-counts
-  // components to measure how much should actually be allocated.
-  for (const UCesiumGltfGaussianSplatComponent* pSplatComponent :
-       pSplatSystem->SplatComponents) {
-    check(pSplatComponent);
-    if (pSplatComponent->GetWorld() != pWorld) {
-      continue;
-    }
-
-    components.Add(pSplatComponent);
-#pragma region das
-    const auto& pSplatData = pSplatComponent->GetSplatData();
-    aSplatData.Add(pSplatData);
-    shCoefficientCount += pSplatData->NumCoefficients * pSplatData->NumSplats;
-    splatCount += pSplatData->NumSplats;
-#pragma endregion
-  }
-
-  FNiagaraDataInterfaceProxyCesiumGaussianSplats* RT_Proxy =
+  FNDICesiumGaussianSplats_InstanceData* pData = *ppData;
+  FNiagaraDataInterfaceProxyCesiumGaussianSplats* pProxy =
       this->GetProxyAs<FNiagaraDataInterfaceProxyCesiumGaussianSplats>();
 
-  if (this->_splatsDirty && !isUpdatingSplats) {
-    this->_splatsDirty = false;
-
-    pData->SplatsFence.reset();
-    ENQUEUE_RENDER_COMMAND(FUpdateGaussianSplatBuffers)
-#pragma region das
-    ([RT_Proxy, aSplatData = MoveTemp(aSplatData), shCoefficientCount, splatCount](
-#pragma endregion
-         FRHICommandListImmediate& RHICmdList) {
-      updatePerSplatData(
-          RHICmdList,
-#pragma region das
-          aSplatData,
-#pragma endregion
-          shCoefficientCount,
-          splatCount,
-          *RT_Proxy);
-    });
-    pData->SplatsFence.emplace().BeginFence();
+  const bool bUpdateSplats = this->_splatsDirty;
+  // 共享点数据随渲染命令保活，变换与可见性则按提交时的值独立保存。
+  TArray<TSharedPtr<const FCesiumGltfGaussianSplatData, ESPMode::ThreadSafe>> aSplatData;
+  aSplatData.Reserve(bUpdateSplats ? aResidentComponents.Num() : 0);
+  TArray<FCesiumGaussianSplatTileTransform> aTileTransforms;
+  aTileTransforms.Reserve(aResidentComponents.Num());
+  int32 iSHCoefficientCount = 0;
+  for (const UCesiumGltfGaussianSplatComponent* pComponent : aResidentComponents)
+  {
+    if (!pComponent)
+    {
+      // 局部可见性更新须保留已卸载瓦块的索引，直到下次完整上传压缩空槽。
+      check(!bUpdateSplats);
+      aTileTransforms.Add({glm::mat4(1.0f), FTransform::Identity, false});
+      continue;
+    }
+    aTileTransforms.Add({pComponent->GetMatrix(), pComponent->GetComponentToWorld(),
+                         visibleComponents.Contains(FObjectKey(pComponent))});
+    if (bUpdateSplats)
+    {
+      const auto& pSplatData = pComponent->GetSplatData();
+      iSHCoefficientCount += pSplatData->NumCoefficients * pSplatData->NumSplats;
+      aSplatData.Add(pSplatData);
+    }
   }
-
-  if (this->_tilesDirty && !isUpdatingMatrices) {
-    this->_tilesDirty = false;
-
-    pData->MatricesFence.reset();
-    ENQUEUE_RENDER_COMMAND(FUpdateCesiumGaussianSplatMatrices)
-    ([RT_Proxy,
-      components = MoveTemp(components)](FRHICommandListImmediate& RHICmdList) {
-      updateTileTransforms(
-          RHICmdList,
-          components,
-          RT_Proxy->TileTransformsBuffer);
-    });
-    pData->MatricesFence.emplace().BeginFence();
+  this->_tilesDirty = false;
+  this->_splatsDirty = false;
+  // 每次提交创建独立确认对象，旧批次的延迟回读不能确认新输入。
+  if (pData->mpCompletion)
+  {
+    pData->mpCompletion->Invalidate();
   }
+  pData->DispatchConfirmation = MakeShared<FCesiumSplatDispatchConfirmation, ESPMode::ThreadSafe>();
+  pData->mpCompletion = MakeShared<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe>(iSplatCount, pData->DispatchConfirmation);
+  // 同一渲染命令切换瓦块索引与变换，未暂停的 Niagara 不会读到两代数据的组合。
+  ENQUEUE_RENDER_COMMAND(FUpdateCesiumGaussianSplatBatch)
+  ([pProxy, pConfirmation = pData->DispatchConfirmation, pCompletion = pData->mpCompletion, aTileTransforms = MoveTemp(aTileTransforms),
+    aSplatData = MoveTemp(aSplatData), iSHCoefficientCount, iSplatCount, bUpdateSplats](FRHICommandListImmediate& RHICmdList)
+  {
+    if (bUpdateSplats)
+    {
+      // 渲染线程通过 LockBuffer、Memcpy、UnlockBuffer 上传 CPU 原始点属性，供 ComputeSplat 读取。
+      updatePerSplatData(RHICmdList, aSplatData, iSHCoefficientCount, iSplatCount, *pProxy);
+    }
+    // 上传瓦块变换及可见性；仅更新瓦块信息时复用已有的原始点属性 Buffer。
+    updateTileTransforms(RHICmdList, aTileTransforms, pProxy->TileTransformsBuffer);
+    pProxy->DispatchConfirmation = pConfirmation;
+    pProxy->mpCompletion = pCompletion;
+  });
+  // 此 fence 跟踪排队渲染命令的进度；本批 GPU 计算完成仍由 Completion 的异步回读确认。
+  pData->UploadFence.emplace().BeginFence();
 
-  return false;
+  return true;
 }
+
+void UCesiumGaussianSplatDataInterface::RequestCompletionCheck(UWorld* pWorld, uint64 nSystemInstanceId, int32 nFirstTick)
+{
+  auto* pData = this->_worldToProxyData.FindRef(pWorld);
+  if (pData && pData->mpCompletion)
+  {
+    // 排在粒子数提交后，只有这个实例从该帧起的 GPU 模拟可确认本批数据。
+    ENQUEUE_RENDER_COMMAND(FRequestCesiumSplatCompletionCheck)
+    ([pCompletion = pData->mpCompletion, nSystemInstanceId, nFirstTick](FRHICommandListImmediate&)
+    {
+      pCompletion->PrepareCompletionCheck(nSystemInstanceId, nFirstTick);
+    });
+  }
+}
+
+bool UCesiumGaussianSplatDataInterface::HasBoundCurrentBatch(UWorld* pWorld) const
+{
+  const auto* pData = this->_worldToProxyData.FindRef(pWorld);
+  return pData && pData->DispatchConfirmation && pData->DispatchConfirmation->Bound.Load();
+}
+
+bool UCesiumGaussianSplatDataInterface::HasCompletedCurrentBatch(UWorld* pWorld) const
+{
+  const auto* pData = this->_worldToProxyData.FindRef(pWorld);
+  return pData && pData->mpCompletion && pData->mpCompletion->IsCompleted();
+}
+#pragma endregion
 
 int32 UCesiumGaussianSplatDataInterface::PerInstanceDataSize() const {
   return sizeof(FNDICesiumGaussianSplats_InstanceData);
@@ -722,9 +863,8 @@ bool UCesiumGaussianSplatDataInterface::IsUpdatingForWorld(
     return false;
   }
 
-  const auto& MatricesFence = this->_worldToProxyData[pWorld]->MatricesFence;
-  const auto& SplatsFence = this->_worldToProxyData[pWorld]->SplatsFence;
-
-  return (MatricesFence && !MatricesFence->IsFenceComplete()) ||
-         (SplatsFence && !SplatsFence->IsFenceComplete());
+#pragma region das
+  const auto& sFence = this->_worldToProxyData[pWorld]->UploadFence;
+  return sFence && !sFence->IsFenceComplete();
+#pragma endregion
 }

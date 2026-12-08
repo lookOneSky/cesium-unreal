@@ -1,3 +1,8 @@
+// #region das
+// 引入本批次高斯点索引覆盖检测。
+#include "/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatCompletion.ush"
+// #endregion
+
 void {FunctionName}(
   float4x4 M_SystemLocalToWorld, 
   float4x4 M_SystemWorldToLocal,
@@ -10,9 +15,32 @@ void {FunctionName}(
 {
   const int TileTransformsStride = 10;
 
+  // #region das
+  // 旧模拟帧可能仍使用上一批粒子数，先设置默认输出并拦截越界索引。
+  OutPosition = float4(0.0, 0.0, 0.0, 1.0);
+  OutColor = 0.0;
+  OutSpriteSize = 0.0;
+  OutSpriteRotation = 0.0;
+  if (Index < 0 || Index >= {SplatBufferCount})
+  {
+    return;
+  }
+  // 同一 dispatch 完成后再验证位图，合法早退也属于已处理索引。
+  CESIUM_GAUSSIAN_SPLAT_CONFIRM(Index, {CoverageEnabled}, {Coverage});
+  // #endregion
+
   int TileIndex = {IndicesBuffer}[Index];
   // Obtain the tile-level values.
   float InVisibility = {TileTransformsBuffer}[TileIndex * TileTransformsStride + 8].w;
+
+  // #region das
+  // 驻留粗瓦块保留索引；显示替代细节时，仅隐藏粗瓦块的输出。
+  if (InVisibility == 0.0)
+  {
+    return;
+  }
+  // #endregion
+
   // Obtain just the rotation matrix of the tile.
   float4x4 InTileRotationMatrix;
   {

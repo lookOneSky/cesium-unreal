@@ -3,6 +3,9 @@
 #include "CesiumGltfGaussianSplatComponent.h"
 
 #include "CesiumGaussianSplatSubsystem.h"
+#pragma region das
+#include "CesiumGltfComponent.h"
+#pragma endregion
 #include "CesiumRuntime.h"
 #include "VecMath.h"
 
@@ -78,6 +81,14 @@ bool writeShCoeffs(
       return false;
     }
 
+#pragma region das
+    // 每个球谐系数访问器的高斯点数量必须与 POSITION 一致。
+    if (accessorView.size() != data.Num() / stride)
+    {
+      UE_LOG(LogCesium, Warning, TEXT("Spherical harmonic count differs from POSITION on Gaussian primitive."));
+      return false;
+    }
+#pragma endregion
     for (int32 j = 0; j < accessorView.size(); j++) {
       data[j * stride + offset + i * 4] = accessorView[j].x;
       data[j * stride + offset + i * 4 + 1] = accessorView[j].y;
@@ -150,6 +161,33 @@ void UCesiumGltfGaussianSplatComponent::RegisterWithSubsystem() {
   pSplatSubsystem->RegisterSplat(this);
 }
 
+#pragma region das
+// 仅保留各分支首个可绘制瓦块，作为后续细化过程的 LOD0 覆盖。
+bool UCesiumGltfGaussianSplatComponent::ShouldKeepLod0Resident() const
+{
+  const auto* pTileset = Cast<ACesium3DTileset>(this->GetOwner());
+  const auto* pGltf = Cast<UCesiumGltfComponent>(this->GetAttachParent());
+  if (!IsValid(pTileset) || !pTileset->ShouldPreloadLod0() || !IsValid(pGltf) || !pGltf->pTile)
+  {
+    return false;
+  }
+  // 外部、空和永久失败节点没有画面；普通父块仍在加载时不把其细节永久保留。
+  if (pGltf->pTile->getState() == Cesium3DTilesSelection::TileLoadState::Failed ||
+      (pGltf->pTile->needsChildLodCoverage() && !pGltf->pTile->getChildren().empty()))
+  {
+    return false;
+  }
+  for (const auto* pParent = pGltf->pTile->getParent(); pParent; pParent = pParent->getParent())
+  {
+    if (!pParent->needsChildLodCoverage())
+    {
+      return false;
+    }
+  }
+  return true;
+}
+#pragma endregion
+
 void UCesiumGltfGaussianSplatComponent::BeginDestroy() {
   Super::BeginDestroy();
 
@@ -188,7 +226,10 @@ FCesiumGltfGaussianSplatData::FCesiumGltfGaussianSplatData(
   }
 
   this->Positions.SetNum(positionView.size() * 4, EAllowShrinking::Yes);
-  this->NumSplats = positionView.size();
+#pragma region das
+  // 暂存位置数量，全部属性解码成功后才发布 NumSplats。
+  const int32 nPositions = this->Positions.Num() / 4;
+#pragma endregion
 
   TOptional<FBox> Bounds;
   for (int32 i = 0; i < positionView.size(); i++) {
@@ -369,9 +410,21 @@ FCesiumGltfGaussianSplatData::FCesiumGltfGaussianSplatData(
     return;
   }
 
+#pragma region das
+  // 缩放、朝向和颜色必须与位置逐点对应，数量不一致时丢弃本批数据。
+  if (this->Scales.Num() != this->Positions.Num() || this->Orientations.Num() != this->Positions.Num() ||
+      this->Colors.Num() != this->Positions.Num())
+  {
+    UE_LOG(LogCesium, Warning, TEXT("Attribute counts differ from POSITION on Gaussian primitive."));
+    return;
+  }
+#pragma endregion
   const int32 shStride = numShCoeffs * 4;
   this->SphericalHarmonics.SetNum(
-      shStride * this->NumSplats,
+#pragma region das
+      // 球谐缓冲按已解码位置数量分配，此时尚未发布有效高斯点数。
+      shStride * nPositions,
+#pragma endregion
       EAllowShrinking::Yes);
   if (numShCoeffs >= 3) {
     if (!writeShCoeffs(
@@ -408,4 +461,8 @@ FCesiumGltfGaussianSplatData::FCesiumGltfGaussianSplatData(
       return;
     }
   }
+#pragma region das
+  // 所有属性与球谐数据均已解码并通过数量校验，发布本批有效高斯点数。
+  this->NumSplats = nPositions;
+#pragma endregion
 }

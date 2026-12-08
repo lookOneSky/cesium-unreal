@@ -5,61 +5,17 @@
 #include "CesiumRuntime.h"
 
 #include "Engine/Engine.h"
-#include "EngineUtils.h"
-#include "RHIGlobals.h"
 #pragma region das
-#include "HAL/IConsoleManager.h"
+#include "Misc/App.h"
+#if WITH_EDITOR
+#include "Editor.h"
+#endif
 #pragma endregion
-
-#include "NiagaraActor.h"
-#include "NiagaraComponent.h"
-#include "NiagaraFunctionLibrary.h"
-#include "NiagaraSystem.h"
-#include "NiagaraSystemInstance.h"
 
 namespace {
-FBox CalculateBounds(
-    const TArray<const UCesiumGltfGaussianSplatComponent*>& Components) {
-  std::optional<FBox> Bounds;
-  for (const UCesiumGltfGaussianSplatComponent* Component : Components) {
-    check(Component);
-    const FTransform& ComponentTransform = Component->GetComponentTransform();
 #pragma region das
-    const FBox& ActorBounds = Component->GetSplatData()->Bounds;
+// 包围盒计算已交由渲染器处理，此处保留主世界选择逻辑。
 #pragma endregion
-    FBox TransformedBounds{
-        ComponentTransform.TransformPosition(ActorBounds.Min),
-        ComponentTransform.TransformPosition(ActorBounds.Max)};
-
-    FVector BoundsMin = TransformedBounds.Min;
-    FVector BoundsMax = TransformedBounds.Max;
-    if (Bounds) {
-      Bounds->Min = FVector(
-          std::min(Bounds->Min.X, std::min(BoundsMin.X, BoundsMax.X)),
-          std::min(Bounds->Min.Y, std::min(BoundsMin.Y, BoundsMax.Y)),
-          std::min(Bounds->Min.Z, std::min(BoundsMin.Z, BoundsMax.Z)));
-      Bounds->Max = FVector(
-          std::max(Bounds->Max.X, std::max(BoundsMin.X, BoundsMax.X)),
-          std::max(Bounds->Max.Y, std::max(BoundsMin.Y, BoundsMax.Y)),
-          std::max(Bounds->Max.Z, std::max(BoundsMin.Z, BoundsMax.Z)));
-    } else {
-      Bounds = FBox(
-          FVector4(
-              BoundsMin.X - 1.0,
-              std::min(BoundsMin.Y, BoundsMax.Y) - 1.0,
-              std::min(BoundsMin.Z, BoundsMax.Z) - 1.0,
-              0.0),
-          FVector4(
-              std::max(BoundsMin.X, BoundsMax.X) - 1.0,
-              std::max(BoundsMin.Y, BoundsMax.Y) - 1.0,
-              std::max(BoundsMin.Z, BoundsMax.Z) - 1.0,
-              0.0));
-    }
-  }
-  return Bounds.value_or(
-      FBox(FVector4(-1.0, -1.0, -1.0, 0.0), FVector4(1.0, 1.0, 1.0, 0.0)));
-}
-
 // Running in a build, there is only one world context at a time. However, in
 // play-in-editor, there can be both the editor world context and the
 // play-in-editor world context.
@@ -122,164 +78,60 @@ void UCesiumGaussianSplatSubsystem::Initialize(
   // Because `Initialize` is never called on the CDO, we can use this as a
   // marker of whether we're in the *true* singleton instance of this subsystem.
   this->_isTickEnabled = true;
+#pragma region das
+  // 子系统维护组件注册表，由独立渲染器管理高斯点的前后台批次。
+  this->mpRenderer = MakeUnique<FCesiumGaussianSplatRenderer>();
+#pragma endregion
 }
 
 void UCesiumGaussianSplatSubsystem::Deinitialize() {
   this->_isTickEnabled = false;
-
 #pragma region das
-  // The owning world may already be destroyed during engine shutdown.
-  // Drop the weak references without accessing world objects on exit.
-#pragma endregion
-  if (IsEngineExitRequested()) {
-    this->_pNiagaraActor = nullptr;
-    this->_pNiagaraComponent = nullptr;
-    this->_pLastCreatedWorld = nullptr;
-    this->SplatComponents.Empty();
-    return;
-  }
-
-#pragma region das
-  if (this->_pNiagaraActor.IsValid())
+  // 在游戏线程显式释放渲染实例，再清空注册表。
+  if (this->mpRenderer)
   {
-#pragma endregion
-    this->_pNiagaraActor->Destroy();
+    this->mpRenderer->Shutdown();
+    this->mpRenderer.Reset();
   }
-
-  this->reset();
+  this->SplatComponents.Empty();
+#pragma endregion
 }
 
 void UCesiumGaussianSplatSubsystem::RegisterSplat(
     UCesiumGltfGaussianSplatComponent* Component) {
   check(Component);
 #pragma region das
-  const auto& pSplatData = Component->GetSplatData();
-  if (!pSplatData)
-  {
-    return;
-  }
+  // 登记组件，后续 Tick 统一收集数据并提交渲染需求。
+  this->SplatComponents.AddUnique(Component);
 #pragma endregion
-  this->SplatComponents.Add(Component);
-#pragma region das
-  this->_splatCount += pSplatData->NumSplats;
-#pragma endregion
-  this->makeInterfaceDirty();
 }
 
 void UCesiumGaussianSplatSubsystem::UnregisterSplat(
     UCesiumGltfGaussianSplatComponent* Component) {
   check(Component);
-  this->SplatComponents.Remove(Component);
 #pragma region das
-  if (const auto& pSplatData = Component->GetSplatData())
-  {
-    this->_splatCount -= pSplatData->NumSplats;
-  }
+  // 移除注册信息，后续 Tick 更新渲染批次。
+  this->SplatComponents.Remove(Component);
 #pragma endregion
-  this->makeInterfaceDirty();
 }
 
 void UCesiumGaussianSplatSubsystem::RecomputeBounds() {
 #pragma region das
-  if (!this->_pNiagaraComponent.IsValid())
+  // 请求下一次批次刷新，由渲染器统一重算包围盒并更新数据。
+  if (this->mpRenderer)
   {
-#pragma endregion
-    return;
+    this->mpRenderer->RequestRefresh();
   }
-
-  const FBox Bounds = CalculateBounds(this->SplatComponents);
-  this->_pNiagaraComponent->SetSystemFixedBounds(Bounds);
-  this->makeInterfaceDirty(true /* tilesOnly */);
 }
-
-void UCesiumGaussianSplatSubsystem::initializeForWorld(UWorld& InWorld) {
-  for (ACesiumGaussianSplatActor* pActor :
-       TActorRange<ACesiumGaussianSplatActor>(&InWorld)) {
-    // Actor singleton already exists in the world (usually means we stopped a
-    // PIE session and returned to the editor world).
-    this->_pLastCreatedWorld = &InWorld;
-    this->_pNiagaraActor = pActor;
-    this->_pNiagaraComponent =
-        this->_pNiagaraActor->FindComponentByClass<UNiagaraComponent>();
-    this->RecomputeBounds();
-    return;
-  }
-
-  FActorSpawnParameters ActorParams;
-  ActorParams.Name = FName(TEXT("CesiumGaussianSplatSystemActor"));
-  ActorParams.NameMode = FActorSpawnParameters::ESpawnActorNameMode::Requested;
-#if WITH_EDITOR
-  // Only mark the splat system actor as a temp editor-preview actor when
-  // spawning into a non-game worlds. In a game world bTemporaryEditorActor sets
-  // bIsEditorPreviewActor, which suppresses BeginPlay and the Niagrara
-  // component never runs its per-instance data lifecycle hence the splat data
-  // interface is never initialized for the world, therefore no splats render.
-  if (!InWorld.IsGameWorld()) {
-    ActorParams.bTemporaryEditorActor = true;
-    // Set this to false if you need the actor to be visible in the outliner to
-    // help with debugging.
-    ActorParams.bHideFromSceneOutliner = true;
-  }
-#endif
-
-  ACesiumGaussianSplatActor* pActor =
-      InWorld.SpawnActor<ACesiumGaussianSplatActor>(ActorParams);
-  check(pActor);
-  pActor->SetFlags(
-      RF_Transient | RF_DuplicateTransient | RF_TextExportTransient);
-
-  USceneComponent* pSceneComponent =
-      CastChecked<USceneComponent>(pActor->AddComponentByClass(
-          USceneComponent::StaticClass(),
-          false,
-          FTransform(),
-          false));
-  pActor->AddInstanceComponent(pSceneComponent);
-
-  UObject* pNiagaraSystem = StaticLoadObject(
-      UNiagaraSystem::StaticClass(),
-      nullptr,
-      NiagaraSystemAssetPath);
-  if (!IsValid(pNiagaraSystem)) {
-    UE_LOG(
-        LogCesium,
-        Error,
-        TEXT("Unable to initialize Niagara system for Gaussian splats."));
-    return;
-  }
-
-  FFXSystemSpawnParameters SpawnParams;
-  SpawnParams.WorldContextObject = &InWorld;
-  SpawnParams.SystemTemplate = CastChecked<UNiagaraSystem>(pNiagaraSystem);
-  SpawnParams.bAutoDestroy = false;
-  SpawnParams.AttachToComponent = pSceneComponent;
-  SpawnParams.bAutoActivate = true;
-
-  this->_pLastCreatedWorld = &InWorld;
-  this->_pNiagaraComponent =
-      UNiagaraFunctionLibrary::SpawnSystemAttachedWithParams(SpawnParams);
-#pragma region das
-  if (!this->_pNiagaraComponent.IsValid())
-  {
 #pragma endregion
-    // Failed to create niagara component - make sure it's null and we'll try
-    // again next time.
-    this->_pNiagaraComponent = nullptr;
-    UE_LOG(
-        LogCesium,
-        Error,
-        TEXT("Unable to create Niagara component to render Gaussian Splats."));
-    return;
-  }
-
-  this->_pNiagaraComponent->Activate();
-  this->_pNiagaraActor = pActor;
 
 #pragma region das
-  pActor->AddInstanceComponent(this->_pNiagaraComponent.Get());
-#pragma endregion
-  this->makeInterfaceDirty();
+// 查询渲染器当前画面是否已包含该组件的有效数据。
+bool UCesiumGaussianSplatSubsystem::HasPresentedSplat(const UCesiumGltfGaussianSplatComponent* pComponent) const
+{
+  return this->mpRenderer && this->mpRenderer->HasPresentedSplat(pComponent);
 }
+#pragma endregion
 
 void UCesiumGaussianSplatSubsystem::Tick(float DeltaTime) {
   if (!this->_isTickEnabled) {
@@ -290,12 +142,13 @@ void UCesiumGaussianSplatSubsystem::Tick(float DeltaTime) {
 
   if (!IsValid(pWorld)) {
 #pragma region das
-    if (this->_pNiagaraActor.IsValid())
+    // 主世界失效时通知渲染器释放显示状态，并移除失效的注册信息。
+    if (this->mpRenderer)
     {
-#pragma endregion
-      this->_pNiagaraActor->Destroy();
+      this->mpRenderer->Tick(nullptr, this->SplatComponents);
     }
-    this->reset();
+    this->SplatComponents.Empty();
+#pragma endregion
     return;
   }
 
@@ -308,60 +161,12 @@ void UCesiumGaussianSplatSubsystem::Tick(float DeltaTime) {
   }
 
 #pragma region das
-  if (pWorld != this->_pLastCreatedWorld.Get() || !this->_pNiagaraActor.IsValid())
+  // 将主世界和已登记组件交给渲染器推进上传、完成检测及前后台切换。
+  if (this->mpRenderer)
   {
-#pragma endregion
-    this->initializeForWorld(*pWorld);
-  }
-
-#pragma region das
-  // 切换预览平台可能触发组件重新注册。Niagara 在 OnUnregister() 中
-  // 清除激活标志，组件重新注册后可能仍未激活。等 Niagara 和 GPU 渲染
-  // 就绪后，再尝试激活高斯泼溅系统。
-  static const IConsoleVariable* pAllowGPUParticles =
-      IConsoleManager::Get().FindConsoleVariable(TEXT("fx.NiagaraAllowGPUParticles"));
-  static const IConsoleVariable* pAllowComputeShaders =
-      IConsoleManager::Get().FindConsoleVariable(TEXT("fx.NiagaraAllowComputeShaders"));
-  if (this->_splatCount > 0 && this->_pNiagaraComponent.IsValid() &&
-      this->_pNiagaraComponent->IsRegistered() &&
-      !this->_pNiagaraComponent->IsActive() &&
-      !this->_pNiagaraComponent->IsRegisteredWithScalabilityManager() &&
-      pAllowGPUParticles && pAllowGPUParticles->GetInt() != 0 &&
-      pAllowComputeShaders && pAllowComputeShaders->GetInt() != 0 &&
-      GRHISupportsDrawIndirect)
-  {
-    UNiagaraSystem* pSystem = this->_pNiagaraComponent->GetAsset();
-    if (IsValid(pSystem) && pSystem->IsReadyToRun() &&
-        this->_pNiagaraComponent->IsWorldReadyToRun())
-    {
-      this->_pNiagaraComponent->Activate();
-      if (this->_pNiagaraComponent->IsActive())
-      {
-        // 激活成功后标记缓冲区待更新。组件保持激活时，后续帧会跳过此分支。
-        this->makeInterfaceDirty();
-      }
-    }
+    this->mpRenderer->Tick(pWorld, this->SplatComponents);
   }
 #pragma endregion
-
-  UCesiumGaussianSplatDataInterface* pDataInterface = this->getDataInterface();
-  if (!pDataInterface || !this->_splatInterfaceDirty) {
-    return;
-  }
-
-  // If no splats changed this frame, but the interface is still dirty, then
-  // we're waiting on the interface to complete its update.
-  if (pDataInterface->IsUpdatingForWorld(pWorld)) {
-    // Pausing the Niagara system prevents incorrect LOD pop-ins as the buffers
-    // update.
-    this->_pNiagaraComponent->SetPaused(true);
-  } else {
-    this->_splatInterfaceDirty = false;
-    this->_pNiagaraComponent->SetVariableInt(
-        FName(TEXT("SplatCount")),
-        this->_splatCount);
-    this->_pNiagaraComponent->SetPaused(false);
-  }
 }
 
 ETickableTickType UCesiumGaussianSplatSubsystem::GetTickableTickType() const {
@@ -384,37 +189,6 @@ bool UCesiumGaussianSplatSubsystem::IsTickable() const {
   return this->_isTickEnabled;
 }
 
-void UCesiumGaussianSplatSubsystem::reset() {
-  this->_pNiagaraActor = nullptr;
-  this->_pNiagaraComponent = nullptr;
-  this->_pLastCreatedWorld = nullptr;
-
-  this->SplatComponents.Empty();
-  this->_splatCount = 0;
-  this->makeInterfaceDirty();
-}
-
-void UCesiumGaussianSplatSubsystem::makeInterfaceDirty(bool tilesOnly) {
-  UCesiumGaussianSplatDataInterface* pDataInterface = this->getDataInterface();
-  if (!pDataInterface) {
-    return;
-  }
-
-  if (tilesOnly) {
-    pDataInterface->MarkTilesDirty();
-  } else {
-    pDataInterface->MarkDirty();
-  }
-
-  this->_splatInterfaceDirty = true;
-}
-
-UCesiumGaussianSplatDataInterface*
-UCesiumGaussianSplatSubsystem::getDataInterface() const {
-  return UNiagaraFunctionLibrary::GetDataInterface<
-      UCesiumGaussianSplatDataInterface>(
 #pragma region das
-      this->_pNiagaraComponent.Get(),
+// 渲染状态重置、刷新和数据接口访问已交由渲染器管理。
 #pragma endregion
-      FName(TEXT("SplatInterface")));
-}

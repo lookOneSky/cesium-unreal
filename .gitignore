@@ -10,3 +10,5 @@ Source/ThirdParty
 node_modules
 extern/build-helper.sh
 Documentation/Reference
+# 忽略 UE 5.8 Android 外部依赖的构建产物。
+/extern/build-android-ue58
