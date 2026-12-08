@@ -1209,7 +1209,7 @@ public:
 
 #pragma region das
   UFUNCTION(BlueprintGetter, Category = "Cesium|Rendering")
-  bool GetIgnoreTilesetGltfUpAxis() const { return IgnoreTilesetGltfUpAxis; }
+  bool GetIgnoreTilesetGltfUpAxis() const;
   UFUNCTION(BlueprintSetter, Category = "Cesium|Rendering")
   void SetIgnoreTilesetGltfUpAxis(bool bIgnoreTilesetGltfUpAxis);
 #pragma endregion
@@ -1221,7 +1221,7 @@ public:
 
 #pragma region das
   UFUNCTION(BlueprintGetter, Category = "Cesium|Rendering")
-  virtual UMaterialInterface* GetMaterial() const { return Material; }
+  virtual UMaterialInterface* GetMaterial() const;
 #pragma endregion
 
   UFUNCTION(BlueprintSetter, Category = "Cesium|Rendering")
@@ -1287,6 +1287,18 @@ public:
 #pragma region das
   // 判断当前设置是否允许预加载并保留各分支的 LOD0。
   bool ShouldPreloadLod0() const;
+
+  // 获取相机，保留派生类的相机收集逻辑。
+  std::vector<FCesiumCamera> CollectCameras();
+
+  // 查询加载资源，保持原有引用和生命周期。
+  TWeakObjectPtr<UCesiumFeaturesMetadataComponent> GetFeaturesMetadataComponent() const;
+
+  PRAGMA_DISABLE_DEPRECATION_WARNINGS
+  const FMetadataDescription* GetEncodedMetadataDescription_DEPRECATED() const;
+  PRAGMA_ENABLE_DEPRECATION_WARNINGS
+
+  UCesiumVoxelRendererComponent* GetVoxelRendererComponent() const;
 #pragma endregion
 
   // AActor overrides (some or most of them should be protected)
@@ -1575,8 +1587,8 @@ protected:
   UPROPERTY(Transient, DuplicateTransient, TextExportTransient)
   UObject* _pLifecycleEventReceiver;
 
-  friend class UnrealPrepareRendererResources;
-  friend class UCesiumGltfPointsComponent;
+#pragma region das
+#pragma endregion
 
 #pragma region Das
 public:
@@ -1621,7 +1633,7 @@ public:
 #pragma region das
 	// 获取是否允许瓦块Mesh的顶点/索引数据保留CPU可访问
 	UFUNCTION(BlueprintGetter, Category = "DasModelTileset")
-	bool GetAllowMeshCPUAccess() const { return AllowMeshCPUAccess; }
+	bool GetAllowMeshCPUAccess() const;
 
 	// 设置是否允许瓦块Mesh的顶点/索引数据保留CPU可访问，变化时会重新加载瓦块集
 	UFUNCTION(BlueprintSetter, Category = "DasModelTileset")
@@ -1636,7 +1648,7 @@ public:
 
 	// 获取是否强制禁止瓦块投射阴影
 	UFUNCTION(BlueprintGetter, Category = "DasModelTileset")
-	bool GetForbidCastShadow() const { return ForbidCastShadow; }
+	bool GetForbidCastShadow() const;
 
 	// 设置是否强制禁止瓦块投射阴影，变化时会重新加载瓦块集
 	UFUNCTION(BlueprintSetter, Category = "DasModelTileset")

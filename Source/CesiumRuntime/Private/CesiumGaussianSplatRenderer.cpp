@@ -8,6 +8,7 @@
 #include "CesiumGaussianSplatSubsystem.h"
 #include "CesiumGltfGaussianSplatComponent.h"
 #include "CesiumRuntime.h"
+#include "DasGaussianSplatCull.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
@@ -95,6 +96,11 @@ void FCesiumGaussianSplatRenderer::collectFrame(UWorld* pWorld, TConstArrayView<
     }
     else if (pComponent->IsVisible())
     {
+      // 整块裁掉明显过远的细节，不加入本批上传数据和粒子数量。
+      if (FDasGaussianSplatCull::ShouldCull(pComponent))
+      {
+        continue;
+      }
       aVisibleDetails.Add(pComponent);
     }
     else

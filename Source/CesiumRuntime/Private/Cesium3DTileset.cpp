@@ -18,6 +18,7 @@
 #include "CesiumGltfComponent.h"
 #pragma region das
 #include "CesiumGaussianSplatSubsystem.h"
+#include "DasGaussianSplatCull.h"
 #include "CesiumGltfVoxelComponent.h"
 #include <algorithm>
 #pragma endregion
@@ -556,12 +557,24 @@ void ACesium3DTileset::SetCreateNavCollision(bool bCreateNavCollision) {
 }
 
 #pragma region das
+// 获取是否保留瓦块 Mesh 的 CPU 可访问数据。
+bool ACesium3DTileset::GetAllowMeshCPUAccess() const
+{
+  return this->AllowMeshCPUAccess;
+}
+
 // 设置是否允许瓦块Mesh保留CPU可访问数据，变化时销毁并重新加载瓦块集使其对已加载瓦块生效
 void ACesium3DTileset::SetAllowMeshCPUAccess(bool bInAllowMeshCPUAccess) {
   if (this->AllowMeshCPUAccess != bInAllowMeshCPUAccess) {
     this->AllowMeshCPUAccess = bInAllowMeshCPUAccess;
     this->DestroyTileset();
   }
+}
+
+// 获取是否强制禁止瓦块投射阴影。
+bool ACesium3DTileset::GetForbidCastShadow() const
+{
+  return this->ForbidCastShadow;
 }
 
 // 设置是否强制禁止瓦块投射阴影，变化时销毁并重新加载瓦块集使其对已加载瓦块生效
@@ -603,6 +616,12 @@ void ACesium3DTileset::SetIgnoreKhrMaterialsUnlit(
 }
 
 #pragma region das
+// 获取是否忽略瓦块集声明的 glTF 向上轴。
+bool ACesium3DTileset::GetIgnoreTilesetGltfUpAxis() const
+{
+  return this->IgnoreTilesetGltfUpAxis;
+}
+
 void ACesium3DTileset::SetIgnoreTilesetGltfUpAxis(bool bIgnoreTilesetGltfUpAxis)
 {
   if (this->IgnoreTilesetGltfUpAxis != bIgnoreTilesetGltfUpAxis)
@@ -610,6 +629,14 @@ void ACesium3DTileset::SetIgnoreTilesetGltfUpAxis(bool bIgnoreTilesetGltfUpAxis)
     this->IgnoreTilesetGltfUpAxis = bIgnoreTilesetGltfUpAxis;
     this->DestroyTileset();
   }
+}
+#pragma endregion
+
+#pragma region das
+// 获取瓦块集材质，保留派生类重载入口。
+UMaterialInterface* ACesium3DTileset::GetMaterial() const
+{
+  return this->Material;
 }
 #pragma endregion
 
@@ -1429,6 +1456,36 @@ void ACesium3DTileset::DestroyTileset() {
   }
 }
 
+#pragma region das
+// 保留 GetCameras 的虚函数派发。
+std::vector<FCesiumCamera> ACesium3DTileset::CollectCameras()
+{
+  return this->GetCameras();
+}
+
+// 保持弱引用语义。
+TWeakObjectPtr<UCesiumFeaturesMetadataComponent> ACesium3DTileset::GetFeaturesMetadataComponent() const
+{
+  return this->_pFeaturesMetadataComponent;
+}
+
+PRAGMA_DISABLE_DEPRECATION_WARNINGS
+// 未配置旧版元数据时返回空指针。
+const FMetadataDescription* ACesium3DTileset::GetEncodedMetadataDescription_DEPRECATED() const
+{
+  return this->_metadataDescription_DEPRECATED
+      ? &*this->_metadataDescription_DEPRECATED
+      : nullptr;
+}
+PRAGMA_ENABLE_DEPRECATION_WARNINGS
+
+// 查询现有体素渲染组件，不创建新对象。
+UCesiumVoxelRendererComponent* ACesium3DTileset::GetVoxelRendererComponent() const
+{
+  return this->_pVoxelRendererComponent;
+}
+#pragma endregion
+
 #pragma region Das
 std::vector<FCesiumCamera> ACesium3DTileset::GetCameras(){
 #pragma endregion
@@ -1898,7 +1955,8 @@ bool isReplacementReady(const FSelectionTile& tile, const UCesiumGaussianSplatSu
   {
     if (const auto* pSplat = Cast<UCesiumGltfGaussianSplatComponent>(pChild))
     {
-      if (!pSplats || !pSplats->HasPresentedSplat(pSplat))
+      // 距离裁剪的细节无需显示；靠近后仍须等待真实 GPU 呈现，避免提前隐藏父块。
+      if ((!pSplats || !pSplats->HasPresentedSplat(pSplat)) && !FDasGaussianSplatCull::ShouldCull(pSplat))
       {
         return false;
       }

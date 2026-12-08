@@ -57,18 +57,20 @@ UnrealPrepareRendererResources::prepareInLoadThread(
   options.ignoreTilesetGltfUpAxis = this->_pActor->GetIgnoreTilesetGltfUpAxis();
 #pragma endregion
 
-  options.pFeaturesMetadata = this->_pActor->_pFeaturesMetadataComponent;
+#pragma region das
+  // 通过公开接口读取加载资源。
+  options.pFeaturesMetadata = this->_pActor->GetFeaturesMetadataComponent();
 
   PRAGMA_DISABLE_DEPRECATION_WARNINGS
-  if (this->_pActor->_metadataDescription_DEPRECATED) {
-    options.pEncodedMetadataDescription_DEPRECATED =
-        &(*this->_pActor->_metadataDescription_DEPRECATED);
-  }
+  options.pEncodedMetadataDescription_DEPRECATED =
+      this->_pActor->GetEncodedMetadataDescription_DEPRECATED();
   PRAGMA_ENABLE_DEPRECATION_WARNINGS
 
-  if (this->_pActor->_pVoxelRendererComponent) {
-    options.pVoxelOptions = &this->_pActor->_pVoxelRendererComponent->Options;
+  if (UCesiumVoxelRendererComponent* pVoxelRenderer = this->_pActor->GetVoxelRendererComponent())
+  {
+    options.pVoxelOptions = &pVoxelRenderer->Options;
   }
+#pragma endregion
 
 #pragma region das
   const CesiumGeospatial::Ellipsoid ellipsoid = options.tileLoadResult.ellipsoid;
