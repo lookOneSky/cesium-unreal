@@ -1,0 +1,88 @@
+// #region das
+#include "/Engine/Private/Common.ush"
+#include "/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatProjection.ush"
+
+Buffer<uint> TileIndices;
+Buffer<float4> TileTransforms;
+Buffer<float4> Positions;
+Buffer<float4> Scales;
+Buffer<float4> Orientations;
+Buffer<float4> Colors;
+float4x4 SystemLocalToWorld;
+float4x4 SystemWorldToLocal;
+float2 InvTargetSize;
+uint SplatCount;
+float AlphaThreshold;
+
+struct FCesiumSplatDepthVertex
+{
+  float4 Position : SV_Position;
+  float2 UV : TEXCOORD0;
+  nointerpolation float Alpha : TEXCOORD1;
+};
+
+FCesiumSplatDepthVertex MainVS(uint VertexId : SV_VertexID, uint InstanceId : SV_InstanceID)
+{
+  ResolvedView = ResolveView();
+  FCesiumSplatDepthVertex Result = (FCesiumSplatDepthVertex)0;
+  // A degenerate triangle outside the viewport safely discards hidden points.
+  Result.Position = float4(2.0, 2.0, 0.0, 1.0);
+  if (InstanceId >= SplatCount)
+  {
+    return Result;
+  }
+  uint TileOffset = TileIndices[InstanceId] * 10;
+  float4 TileScaleVisibility = TileTransforms[TileOffset + 8];
+  if (TileScaleVisibility.w == 0.0)
+  {
+    return Result;
+  }
+  float4x4 TileMatrix = float4x4(TileTransforms[TileOffset], TileTransforms[TileOffset + 1], TileTransforms[TileOffset + 2], TileTransforms[TileOffset + 3]);
+  float4 Q = TileTransforms[TileOffset + 9];
+  float x = Q.x, y = Q.y, z = Q.z, w = Q.w;
+  float4x4 TileRotation = float4x4(
+      1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0,
+      2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0,
+      2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0,
+      0, 0, 0, 0);
+  float3 Position = mul(TileMatrix, float4(Positions[InstanceId].xyz, 1.0)).xyz;
+  float4 WorldPosition;
+  float4 DiscardPosition;
+  float2 SpriteSize;
+  float SpriteRotation;
+  bool Discarded;
+  if (!CesiumComputeSplatProjection(Position, TileScaleVisibility.xyz * Scales[InstanceId].xyz, Orientations[InstanceId], TileRotation, SystemLocalToWorld, SystemWorldToLocal, TileScaleVisibility.w, WorldPosition, DiscardPosition, SpriteSize, SpriteRotation, Discarded))
+  {
+    return Result;
+  }
+
+  static const float2 UVs[6] = { float2(0, 0), float2(0, 1), float2(1, 1), float2(0, 0), float2(1, 1), float2(1, 0) };
+  Result.UV = UVs[VertexId];
+  Result.Alpha = Colors[InstanceId].a;
+  // Match Niagara's Unaligned / FaceCameraPlane basis, including its downward UV axis.
+  float3 Right0 = normalize(cross(-ResolvedView.ViewForward, ResolvedView.ViewUp));
+  float3 Up0 = cross(-ResolvedView.ViewForward, Right0);
+  float SinRotation, CosRotation;
+  sincos(radians(SpriteRotation), SinRotation, CosRotation);
+  float3 Right = Right0 * CosRotation + Up0 * SinRotation;
+  float3 Up = Up0 * CosRotation - Right0 * SinRotation;
+  float3 VertexPosition = WorldPosition.xyz + SpriteSize.x * (Result.UV.x - 0.5) * Right + SpriteSize.y * (Result.UV.y - 0.5) * Up;
+  Result.Position = mul(float4(VertexPosition, 1.0), View.TranslatedWorldToClip);
+
+  // Use the scaled view rectangle from the uniform buffer even with screen percentage.
+  float2 ViewUV = Result.Position.xy / Result.Position.w * float2(0.5, -0.5) + 0.5;
+  float2 PixelPosition = View.ViewRectMin.xy + ViewUV * View.ViewSizeAndInvSize.xy;
+  Result.Position.xy = (PixelPosition * InvTargetSize * float2(2.0, -2.0) + float2(-1.0, 1.0)) * Result.Position.w;
+  return Result;
+}
+
+void MainPS(FCesiumSplatDepthVertex Input)
+{
+  // Clip to this view's rectangle when drawing into a full scene-sized target.
+  clip(Input.Position.xy - View.ViewRectMin.xy);
+  clip(View.ViewRectMin.xy + View.ViewSizeAndInvSize.xy - Input.Position.xy);
+  float2 UV = Input.UV * 4.0 - 2.0;
+  clip(Input.Alpha * exp(-dot(UV, UV)) - AlphaThreshold);
+  // Raster depth is the camera-facing plane through the splat center.
+}
+// #endregion

@@ -4,6 +4,7 @@
 #include "CesiumGaussianSplatRenderer.h"
 
 #include "CesiumGaussianSplatDataInterface.h"
+#include "CesiumGaussianSplatDepthBatch.h"
 #include "CesiumGaussianSplatNiagaraComponent.h"
 #include "CesiumGaussianSplatSubsystem.h"
 #include "CesiumGltfGaussianSplatComponent.h"
@@ -67,6 +68,12 @@ void FCesiumGaussianSplatRenderer::Shutdown()
 {
   // UObject 在游戏线程显式释放，不放入 C++ 析构函数。
   check(IsInGameThread());
+  // 退出时可能跳过 Actor 销毁，仍须先释放渲染线程发布的 RHI 引用。
+  if (this->mpLastCreatedWorld.IsValid() && this->moptPresentedSystemInstanceId.IsSet())
+  {
+    FCesiumGaussianSplatDepthBatch::RemovePresented(this->mpLastCreatedWorld->Scene,
+        this->moptPresentedSystemInstanceId.GetValue(), this->mnPresentedVersion);
+  }
   if (!IsEngineExitRequested() && this->mpNiagaraActor.IsValid())
   {
     this->mpNiagaraActor->Destroy();
@@ -265,6 +272,19 @@ void FCesiumGaussianSplatRenderer::updateBatch(UWorld* pWorld, FCesiumGaussianSp
     this->msPresentedBounds = this->msQueuedBounds;
     this->moptPresentedSystemInstanceId = this->moptSystemInstanceId;
     this->mnPresentedVersion = this->mnQueuedVersion;
+    // 仅发布已完成并交接到前台的输入；渲染线程自行取得 RHI 强引用。
+    if (this->mpPresentedNiagaraComponent.IsValid())
+    {
+#if ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 8
+      const FPrimitiveComponentId sPrimitiveId = this->mpPresentedNiagaraComponent->GetPrimitiveSceneId();
+#else
+      const FPrimitiveComponentId sPrimitiveId = this->mpPresentedNiagaraComponent->ComponentId;
+#endif
+      FCesiumGaussianSplatDepthBatch::PublishPresented(pWorld->Scene,
+          static_cast<FNiagaraDataInterfaceProxyCesiumGaussianSplats*>(pDataInterface->GetProxy()), this->moptPresentedSystemInstanceId.GetValue(),
+          this->mnPresentedVersion, this->mnSplatCount, FMatrix44f(this->mpPresentedNiagaraComponent->GetComponentTransform().ToMatrixWithScale()),
+          this->msPresentedBounds, sPrimitiveId);
+    }
     this->retireBackground();
   }
 }
@@ -486,6 +506,12 @@ void FCesiumGaussianSplatRenderer::retireBackground()
 
 void FCesiumGaussianSplatRenderer::clearPresentedBatch()
 {
+  // 以旧实例和版本撤销拾取发布，不能清除已经替换的新前台。
+  if (this->mpLastCreatedWorld.IsValid() && this->moptPresentedSystemInstanceId.IsSet())
+  {
+    FCesiumGaussianSplatDepthBatch::RemovePresented(this->mpLastCreatedWorld->Scene,
+        this->moptPresentedSystemInstanceId.GetValue(), this->mnPresentedVersion);
+  }
   // 先禁绘并销毁前台实例，再清除其可见组件与完成确认。
   if (this->mpPresentedNiagaraComponent.IsValid())
   {
@@ -503,6 +529,13 @@ bool FCesiumGaussianSplatRenderer::setComponentRenderingEnabled(UNiagaraComponen
   if (!pComponent)
   {
     return false;
+  }
+  // 后台禁绘不能影响当前前台；前台禁绘则同步撤销拾取发布。
+  if (!bEnabled && pComponent == this->mpPresentedNiagaraComponent.Get() &&
+      this->mpLastCreatedWorld.IsValid() && this->moptPresentedSystemInstanceId.IsSet())
+  {
+    FCesiumGaussianSplatDepthBatch::RemovePresented(this->mpLastCreatedWorld->Scene,
+        this->moptPresentedSystemInstanceId.GetValue(), this->mnPresentedVersion);
   }
   // 非 Solo Niagara 不会在组件 tick 中同步此开关，直接同步现有代理。
   pComponent->SetRenderingEnabled(bEnabled);

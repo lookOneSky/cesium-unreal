@@ -4,6 +4,7 @@
 
 #pragma region das
 #include "CesiumGaussianSplatCompletion.h"
+#include "CesiumGaussianSplatDepthBatch.h"
 #pragma endregion
 #include "CesiumGltfGaussianSplatComponent.h"
 #include "CesiumRuntime.h"
@@ -44,6 +45,8 @@ FNiagaraDataInterfaceProxyCesiumGaussianSplats::
 
 void FNiagaraDataInterfaceProxyCesiumGaussianSplats::ReleaseBuffers()
 {
+  // 撤销拾取发布后再释放原始输入，重置实例不能继续命中旧点。
+  FCesiumGaussianSplatDepthBatch::RemoveProxy_RenderThread(this);
   // 先使延迟回读失效，再释放确认对象和本批输入缓冲区。
   if (this->mpCompletion)
   {

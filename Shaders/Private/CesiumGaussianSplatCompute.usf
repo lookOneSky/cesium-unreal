@@ -3,6 +3,10 @@
 #include "/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatCompletion.ush"
 // #endregion
 
+// #region das
+#include "/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatProjection.ush"
+// #endregion
+
 void {FunctionName}(
   float4x4 M_SystemLocalToWorld, 
   float4x4 M_SystemWorldToLocal,
@@ -85,121 +89,19 @@ void {FunctionName}(
   OutSpriteRotation = 0;
   OutSpriteSize = float2(0.0, 0.0);
 
-  float4 WorldPos_H = mul(float4(InPosition, 1.0f), M_SystemLocalToWorld) + float4(LWCHackToFloat(PrimaryView.PreViewTranslation), 0.0f);
-  float4 ViewPos_H = mul(WorldPos_H, View.TranslatedWorldToView) * InVisibility;
-  float4 ClipPos_H = mul(ViewPos_H, View.ViewToClip) * InVisibility;
-
-  // Compute a position that moves the particle far out of camera view if discarded.
-  float4 ViewPosFar = float4(LWCHackToFloat(PrimaryView.WorldViewOrigin) - LWCHackToFloat(PrimaryView.ViewForward) * 1000000.0f, 1.0f);
-  float4 DiscardPos = mul(ViewPosFar, M_SystemWorldToLocal);
-
-  // Provide a buffer of 20% around the screen edges so edge-adjacent splats aren't
-  // prematurely discarded if they still affect the screen.
-  float clip = 1.2 * ClipPos_H.w;
-  if(
-    ClipPos_H.z < -clip || 
-    ClipPos_H.x < -clip || 
-    ClipPos_H.x > clip || 
-    ClipPos_H.y < -clip || 
-    ClipPos_H.y > clip) {
-    OutPosition = DiscardPos;
-    return;
-  }
-
-  // Normalize the clip coordinates.
-  ClipPos_H = ClipPos_H / ClipPos_H.w;
-
-  float3x3 Vrk;
+  // #region das
+  float4 WorldPos_H;
+  float4 DiscardPos;
+  bool bDiscarded;
+  if (!CesiumComputeSplatProjection(InPosition, InScale, InOrientation, InTileRotationMatrix, M_SystemLocalToWorld, M_SystemWorldToLocal, InVisibility, WorldPos_H, DiscardPos, OutSpriteSize, OutSpriteRotation, bDiscarded))
   {
-    float3x3 S = float3x3(
-      InScale.x, 0.0f,      0.0f,
-      0.0f,      InScale.y, 0.0f,
-      0.0f,      0.0f,      InScale.z
-    );
-
-    float3x3 InOrientationMatrix;
+    if (bDiscarded)
     {
-        float x = InOrientation.x;
-        float y = InOrientation.y;
-        float z = InOrientation.z;
-        float w = InOrientation.w;
-        InOrientationMatrix = float3x3(
-          1 - 2 * (y * y + z * z), 2 * (x * y - w * z),     2 * (x * z + w * y),
-          2 * (x * y + w * z),     1 - 2 * (x * x + z * z), 2 * (y * z - w * x),
-          2 * (x * z - w * y),     2 * (y * z + w * x),     1 - 2 * (x * x + y * y)
-        );
-    } 
-
-    float3x3 M = mul(S, InOrientationMatrix); 
-    // Compute the 3D covariance matrix in world space.
-    Vrk = mul(transpose(M), M);
-  } 
-  
-  // Now we need to transform our world-space covariance matrix into a clip-space covariance matrix.
-  // However, we can't use the actual projection matrix as this would distort the gaussian.
-  // Instead, we compute an affine approximation of the projection matrix called the Jacobian.
-  // See the section of the below article starting with "The second step involves..." for more information:
-  // https://shi-yan.github.io/how_to_render_a_single_gaussian_splat/
-  float4 t = ViewPos_H;
-  float2 focal = float2(
-    View.ViewToClip[0][0] * View.ViewSizeAndInvSize.x, 
-    View.ViewToClip[1][1] * View.ViewSizeAndInvSize.y);
-  float2 J1 = focal / t.z;
-  float2 J2 = -focal * float2(t.x, t.y) / (t.z * t.z);
-  float3x3 J = float3x3(
-    J1.x, 0.0, J2.x,
-    0.0, -J1.y, -J2.y,
-    0.0, 0.0, 0.0
-  );
-
-  float3x3 R = (float3x3)mul(transpose(View.TranslatedWorldToView), InTileRotationMatrix);
-
-  // Transform our covariance into view space to ensure our orientation is correct.
-  float3x3 Vrk_view = mul(mul(R, Vrk), transpose(R));
-  // Calculate the covariance matrix in clip space by applying the jacobian to the view-space covariance matrix.
-  float3x3 cov = mul(mul(J, Vrk_view), transpose(J));
-
-  // Calculate the eigenvectors of the gaussian splat.
-  // These vectors define the bounds of the quad that will contain our gaussian.
-  // For more information:
-  // https://www.sctheblog.com/blog/gaussian-splatting/#method-2-calculate-eigenvectors
-  float diagonal1 = cov[0][0] + .3;
-  float offDiagonal = cov[0][1];
-  float diagonal2 = cov[1][1] + .3;
-
-  float mid = 0.5 * (diagonal1 + diagonal2);
-  float radius = length(float2((diagonal1 - diagonal2) * 0.5, offDiagonal));
-  float lambda1 = mid + radius;
-  float lambda2 = max(mid - radius, 0.1);
-
-  float2 diagonalVector = normalize(float2(offDiagonal, lambda1 - diagonal1));
-
-  // Extract the major and minor axes of the Gaussian ellipsoid used to calculate
-  // the vertex position in clip space.
-  float2 majorAxis = min(sqrt(2.0 * lambda1), 1024.0) * diagonalVector;
-  float2 minorAxis = min(sqrt(2.0 * lambda2), 1024.0) * float2(diagonalVector.y, -diagonalVector.x);
-
-  // Clip splats that will be too small on the screen.
-  if (dot(majorAxis, majorAxis) < 4.0 && dot(minorAxis, minorAxis) < 4.0) {
+      OutPosition = DiscardPos;
+    }
     return;
   }
-
-  // Transform the perpendicular screen-space eigenvectors into a
-  // world-space size and rotation for the Niagara sprite.
-  float4 xClip = ClipPos_H + float4(majorAxis * View.ViewSizeAndInvSize.zw * 2.0, 0, 0);
-  float4 yClip = ClipPos_H + float4(minorAxis * View.ViewSizeAndInvSize.zw * 2.0, 0, 0);
-
-  float4 xWorld = mul(xClip, View.ClipToTranslatedWorld);
-  float4 yWorld = mul(yClip, View.ClipToTranslatedWorld);
-  xWorld /= xWorld.w;
-  yWorld /= yWorld.w;
-
-  OutSpriteSize.x = length(WorldPos_H - xWorld) * 2;
-  OutSpriteSize.y = length(WorldPos_H - yWorld) * 2;
-
-  // Calculate the rotation of the quad to fit the eigenvectors.
-  OutSpriteRotation = degrees(atan2(lambda1 - diagonal1, offDiagonal));
-
+  // #endregion
 
   // Compute the spherical harmonics.
   // Spherical harmonics are basically an approximation of a function on the surface of a sphere.

@@ -88,6 +88,7 @@ bool FCesiumGaussianSplatCompletion::IsCompleted() const
 bool FCesiumGaussianSplatCompletion::AppendCompileHash(FNiagaraCompileHashVisitor* pVisitor)
 {
   bool bSuccess = pVisitor->UpdateShaderFile(TEXT("/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatCompute.usf"));
+  bSuccess &= pVisitor->UpdateShaderFile(TEXT("/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatProjection.ush"));
   bSuccess &= pVisitor->UpdateShaderFile(TEXT("/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatCompletion.ush"));
   return bSuccess;
 }
