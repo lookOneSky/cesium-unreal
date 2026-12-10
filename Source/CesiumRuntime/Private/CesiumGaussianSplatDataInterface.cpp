@@ -4,6 +4,7 @@
 
 #pragma region das
 #include "CesiumGaussianSplatCompletion.h"
+#include "CesiumGaussianSplatCulling.h"
 #include "CesiumGaussianSplatDepthBatch.h"
 #pragma endregion
 #include "CesiumGltfGaussianSplatComponent.h"
@@ -24,6 +25,8 @@
 #include "NiagaraDataInterface.h"
 #pragma region das
 #include "NiagaraGPUSystemTick.h"
+#include "NiagaraGpuComputeDispatchInterface.h"
+#include "NiagaraSimStageData.h"
 #pragma endregion
 #include "NiagaraRenderer.h"
 #include "NiagaraShaderParametersBuilder.h"
@@ -36,6 +39,10 @@
 #include <glm/mat4x4.hpp>
 
 const FString ComputeSplatFunctionName = TEXT("ComputeSplat");
+#pragma region das
+// 保留旧四输出函数，新增函数供 Niagara 显式绑定渲染可见性标签。
+const FString ComputeSplatWithVisibilityFunctionName = TEXT("ComputeSplatWithVisibility");
+#pragma endregion
 
 FNiagaraDataInterfaceProxyCesiumGaussianSplats::
     ~FNiagaraDataInterfaceProxyCesiumGaussianSplats() {
@@ -54,6 +61,10 @@ void FNiagaraDataInterfaceProxyCesiumGaussianSplats::ReleaseBuffers()
   }
   this->mpCompletion.Reset();
   this->DispatchConfirmation.Reset();
+  this->mnSimulationSlotCount = 0;
+  this->StableOrderBuffer.Release();
+  this->mpSelection.Reset();
+  this->mpPresentedSelection.Reset();
 #pragma endregion
   this->TileIndicesBuffer.Release();
   this->TileTransformsBuffer.Release();
@@ -77,6 +88,21 @@ void FNiagaraDataInterfaceProxyCesiumGaussianSplats::PostStage(const FNDIGpuComp
   if (this->mpCompletion)
   {
     this->mpCompletion->PostStage(Context);
+  }
+  const FNiagaraSimStageData& sStage = Context.GetSimStageData();
+  FNiagaraDataBuffer* pOutput = sStage.Destination ? sStage.Destination : sStage.Source;
+  // 引擎紧随本回调把 Destination / Source 设为 DataToRender；此时发布才能供本帧拾取构图。
+  if (sStage.bLastStage && sStage.bSetDataToRender && pOutput && this->mpSelection &&
+      this->mpSelection->mnSystemInstanceId == Context.GetSystemInstanceID() &&
+      this->mpSelection->mnSplatCount == this->TileIndicesBuffer.NumBytes / sizeof(uint32))
+  {
+    this->mpPresentedSelection = this->mpSelection;
+    FCesiumGaussianSplatDepthBatch::UpdateSelection_RenderThread(this, this->mpPresentedSelection);
+  }
+  else if (sStage.bLastStage && sStage.bSetDataToRender)
+  {
+    this->mpPresentedSelection.Reset();
+    FCesiumGaussianSplatDepthBatch::UpdateSelection_RenderThread(this, nullptr);
   }
 }
 #pragma endregion
@@ -224,12 +250,14 @@ void updatePerSplatData(
     FRHICommandListImmediate& RHICmdList,
 #pragma region das
     const TArray<TSharedPtr<const FCesiumGltfGaussianSplatData, ESPMode::ThreadSafe>>& Components,
+    const TArray<uint32>& StableOrderIndices,
 #pragma endregion
     int32 ShCoefficientCount,
     int32 SplatCount,
     FNiagaraDataInterfaceProxyCesiumGaussianSplats& Proxy) {
 #pragma region das
   if (Components.IsEmpty() || SplatCount <= 0) {
+    Proxy.StableOrderBuffer.Release();
 #pragma endregion
     Proxy.PositionsBuffer.Release();
     Proxy.ScalesBuffer.Release();
@@ -245,6 +273,18 @@ void updatePerSplatData(
   const int32 requiredDegreesBytes = Components.Num() * 3 * sizeof(uint32);
 #pragma region das
   const int32 requiredShCoeffBytes = ShCoefficientCount * sizeof(FVector4f);
+  // 稳定排列仅在完整上传时重建；每帧 GPU 直接读取，不回读选中点。
+  const uint32 nStableOrderBytes = uint32(SplatCount) * sizeof(uint32);
+  check(StableOrderIndices.Num() == SplatCount);
+  if (Proxy.StableOrderBuffer.NumBytes != nStableOrderBytes)
+  {
+    Proxy.StableOrderBuffer.Release();
+    Proxy.StableOrderBuffer.Initialize(RHICmdList, TEXT("CesiumGaussianSplatStableOrder"),
+        sizeof(uint32), SplatCount, PF_R32_UINT, BUF_Static);
+  }
+  void* pStableOrder = RHICmdList.LockBuffer(Proxy.StableOrderBuffer.Buffer, 0, nStableOrderBytes, RLM_WriteOnly);
+  FMemory::Memcpy(pStableOrder, StableOrderIndices.GetData(), nStableOrderBytes);
+  RHICmdList.UnlockBuffer(Proxy.StableOrderBuffer.Buffer);
 #pragma endregion
 
   if (Proxy.PositionsBuffer.NumBytes != requiredPositionBytes) {
@@ -438,6 +478,13 @@ UCesiumGaussianSplatDataInterface::UCesiumGaussianSplatDataInterface(
   this->Proxy = MakeUnique<FNiagaraDataInterfaceProxyCesiumGaussianSplats>();
 }
 
+#pragma region das
+bool UCesiumGaussianSplatDataInterface::RequiresEarlyViewData() const
+{
+  return true;
+}
+#pragma endregion
+
 #if WITH_EDITORONLY_DATA
 
 void UCesiumGaussianSplatDataInterface::GetParameterDefinitionHLSL(
@@ -464,8 +511,14 @@ void UCesiumGaussianSplatDataInterface::GetParameterDefinitionHLSL(
    * Buffer<float4> GS_SHNonZeroCoeffs; // 根据观察方向调整颜色所用的球谐系数
    */
   OutHLSL.Appendf(TEXT("int %s_SplatBufferCount;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
+  OutHLSL.Appendf(TEXT("int %s_SimulationSlotCount;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
   OutHLSL.Appendf(TEXT("int %s_CoverageEnabled;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
   OutHLSL.Appendf(TEXT("RWBuffer<uint> %s_Coverage;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
+  OutHLSL.Appendf(TEXT("int %s_SelectionReady;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
+  OutHLSL.Appendf(TEXT("Buffer<uint> %s_SelectedMask;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
+  OutHLSL.Appendf(TEXT("Buffer<uint> %s_SelectedIndices;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
+  OutHLSL.Appendf(TEXT("Buffer<uint> %s_SelectionCount;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
+  OutHLSL.Appendf(TEXT("Buffer<float4> %s_ProjectedSprites;\n"), *ParamInfo.DataInterfaceHLSLSymbol);
 #pragma endregion
   OutHLSL.Appendf(
       TEXT("Buffer<uint> %s%s;\n"),
@@ -514,7 +567,10 @@ bool UCesiumGaussianSplatDataInterface::GetFunctionHLSL(
     return true;
   }
 
-  if (FunctionInfo.DefinitionName == *ComputeSplatFunctionName) {
+#pragma region das
+  const bool bWithVisibility = FunctionInfo.DefinitionName == *ComputeSplatWithVisibilityFunctionName;
+  if (FunctionInfo.DefinitionName == *ComputeSplatFunctionName || bWithVisibility) {
+#pragma endregion
     const FString Path = GetShaderSourceFilePath(
         "/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatCompute.usf");
     if (Path.IsEmpty()) {
@@ -532,10 +588,18 @@ bool UCesiumGaussianSplatDataInterface::GetFunctionHLSL(
     const TMap<FString, FStringFormatArg> ArgsBounds = {
 #pragma region das
         {TEXT("SplatBufferCount"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_SplatBufferCount"))},
+        {TEXT("SimulationSlotCount"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_SimulationSlotCount"))},
         {TEXT("CoverageEnabled"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_CoverageEnabled"))},
         {TEXT("Coverage"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_Coverage"))},
+        {TEXT("SelectionReady"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_SelectionReady"))},
+        {TEXT("SelectedMask"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_SelectedMask"))},
+        {TEXT("SelectedIndices"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_SelectedIndices"))},
+        {TEXT("SelectionCount"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_SelectionCount"))},
+        {TEXT("ProjectedSprites"), FStringFormatArg(ParamInfo.DataInterfaceHLSLSymbol + TEXT("_ProjectedSprites"))},
 #pragma endregion
-        {TEXT("FunctionName"), FStringFormatArg(FunctionInfo.InstanceName)},
+#pragma region das
+        {TEXT("FunctionName"), FStringFormatArg(FunctionInfo.InstanceName + (bWithVisibility ? TEXT("") : TEXT("_WithVisibility")))},
+#pragma endregion
         {TEXT("IndicesBuffer"),
          FStringFormatArg(
              ParamInfo.DataInterfaceHLSLSymbol + TEXT("_TileIndices"))},
@@ -564,6 +628,14 @@ bool UCesiumGaussianSplatDataInterface::GetFunctionHLSL(
     // 运行时 ComputeSplat 的计算结果通过 out 参数输出，与此处的 OutHLSL 字符串不同。
 #pragma endregion
     OutHLSL += FString::Format(*ShaderTemplate, ArgsBounds);
+#pragma region das
+    if (!bWithVisibility)
+    {
+      // 旧资产仍可编译；切换到新函数并绑定标签后才启用真正的绘制实例剔除。
+      OutHLSL.Appendf(TEXT("\nvoid %s(float4x4 A, float4x4 B, int I, float3 C, out float4 P, out float4 V, out float2 S, out float R)\n{\n int T;\n %s_WithVisibility(A, B, I, C, P, V, S, R, T);\n}\n"),
+          *FunctionInfo.InstanceName, *FunctionInfo.InstanceName);
+    }
+#pragma endregion
   } else {
     return false;
   }
@@ -624,6 +696,11 @@ void UCesiumGaussianSplatDataInterface::GetFunctions(
   Sig.bMemberFunction = true;
   Sig.bRequiresContext = false;
   OutFunctions.Add(Sig);
+#pragma region das
+  Sig.Name = *ComputeSplatWithVisibilityFunctionName;
+  Sig.Outputs.Add(FNiagaraVariable(FNiagaraTypeDefinition::GetIntDef(), TEXT("OutRendererVisibilityTag")));
+  OutFunctions.Add(Sig);
+#pragma endregion
 }
 #endif
 
@@ -646,6 +723,20 @@ void UCesiumGaussianSplatDataInterface::SetShaderParameters(
   // Niagara 为模拟 Pass 设置参数时，将已上传的原始点 Buffer 以 SRV 绑定给 Compute Shader。
   // 此处绑定的是输入数据；粒子输出 Buffer 的 UAV 由 Niagara 调度器负责绑定。
   Params->SplatBufferCount = DIProxy.TileIndicesBuffer.NumBytes / sizeof(uint32);
+  Params->SimulationSlotCount = DIProxy.mnSimulationSlotCount;
+  // 显式 RDG SRV 将预算写入与 Niagara 读取关联，未准备好时保持隐藏。
+  DIProxy.mpSelection = FCesiumGaussianSplatCulling::BuildSelection(Context, DIProxy, Params->SelectedMask,
+      Params->ProjectedSprites, Params->SelectedIndices, Params->SelectionCount);
+  Params->SelectionReady = DIProxy.mpSelection ? 1 : 0;
+  if (Params->SelectionReady == 0)
+  {
+    const auto& sDispatch = Context.GetComputeDispatchInterface();
+    FRDGBuilder& sGraphBuilder = Context.GetGraphBuilder();
+    Params->SelectedMask = sDispatch.GetEmptyBufferSRV(sGraphBuilder, PF_R32_UINT);
+    Params->SelectedIndices = Params->SelectedMask;
+    Params->SelectionCount = Params->SelectedMask;
+    Params->ProjectedSprites = sDispatch.GetEmptyBufferSRV(sGraphBuilder, PF_A32B32G32R32F);
+  }
 #pragma endregion
   Params->TileIndices =
       FNiagaraRenderer::GetSrvOrDefaultUInt(DIProxy.TileIndicesBuffer.SRV);
@@ -679,7 +770,17 @@ void UCesiumGaussianSplatDataInterface::SetShaderParameters(
     }
   }
   // 为符合实例、Tick 和阶段条件的本次模拟准备 Coverage UAV，记录各合法点索引是否被处理。
-  FCesiumGaussianSplatCompletion::BindShaderParameters(Context, *Params, DIProxy.mpCompletion);
+  if (Params->SelectionReady != 0)
+  {
+    FCesiumGaussianSplatCompletion::BindShaderParameters(Context, *Params, DIProxy.mpCompletion);
+  }
+  else
+  {
+    // 缺少本帧选择时不能把全隐藏的后台批次标记为已准备好。
+    Params->CoverageEnabled = 0;
+    Params->Coverage = Context.IsResourceBound(&Params->Coverage)
+        ? Context.GetComputeDispatchInterface().GetEmptyBufferUAV(Context.GetGraphBuilder(), PF_R32_UINT) : nullptr;
+  }
 #pragma endregion
 }
 
@@ -745,9 +846,9 @@ void UCesiumGaussianSplatDataInterface::DestroyPerInstanceData(
 #pragma region das
 bool UCesiumGaussianSplatDataInterface::QueueUpdateForWorld(
     UWorld* pWorld,
-    const TArray<const UCesiumGltfGaussianSplatComponent*>& aResidentComponents,
-    const TSet<FObjectKey>& visibleComponents,
-    int32 iSplatCount)
+    const TArray<FCesiumGaussianSplatRenderData>& aRenderData,
+    int32 iSplatCount,
+    int32 iSimulationSlotCount)
 {
   FNDICesiumGaussianSplats_InstanceData** ppData = this->_worldToProxyData.Find(pWorld);
   // 可见性命令可以紧跟正在上传的同一组槽，新 fence 覆盖此前排队的渲染命令。
@@ -763,26 +864,48 @@ bool UCesiumGaussianSplatDataInterface::QueueUpdateForWorld(
   const bool bUpdateSplats = this->_splatsDirty;
   // 共享点数据随渲染命令保活，变换与可见性则按提交时的值独立保存。
   TArray<TSharedPtr<const FCesiumGltfGaussianSplatData, ESPMode::ThreadSafe>> aSplatData;
-  aSplatData.Reserve(bUpdateSplats ? aResidentComponents.Num() : 0);
+  aSplatData.Reserve(bUpdateSplats ? aRenderData.Num() : 0);
   TArray<FCesiumGaussianSplatTileTransform> aTileTransforms;
-  aTileTransforms.Reserve(aResidentComponents.Num());
+  aTileTransforms.Reserve(aRenderData.Num());
+  // 源点排序只影响预算同距时的选择，不调整真实输入和常驻 LOD0 的槽位。
+  TArray<TPair<uint32, FIntPoint>> aStableRanges;
+  TArray<uint32> aStableOrderIndices;
+  int32 iSourceOffset = 0;
   int32 iSHCoefficientCount = 0;
-  for (const UCesiumGltfGaussianSplatComponent* pComponent : aResidentComponents)
+  for (const FCesiumGaussianSplatRenderData& sRenderData : aRenderData)
   {
-    if (!pComponent)
+    if (!sRenderData.mpSplatData)
     {
       // 局部可见性更新须保留已卸载瓦块的索引，直到下次完整上传压缩空槽。
       check(!bUpdateSplats);
       aTileTransforms.Add({glm::mat4(1.0f), FTransform::Identity, false});
       continue;
     }
-    aTileTransforms.Add({pComponent->GetMatrix(), pComponent->GetComponentToWorld(),
-                         visibleComponents.Contains(FObjectKey(pComponent))});
+    aTileTransforms.Add({sRenderData.mMatrix, sRenderData.msComponentToWorld, sRenderData.mbVisible});
     if (bUpdateSplats)
     {
-      const auto& pSplatData = pComponent->GetSplatData();
+      const auto& pSplatData = sRenderData.mpSplatData;
       iSHCoefficientCount += pSplatData->NumCoefficients * pSplatData->NumSplats;
       aSplatData.Add(pSplatData);
+      const UObject* pComponent = sRenderData.mkeyComponent.ResolveObjectPtr();
+      const uint32 nStableId = pComponent ? pComponent->GetUniqueID() : GetTypeHash(sRenderData.mkeyComponent);
+      aStableRanges.Emplace(nStableId, FIntPoint(iSourceOffset, pSplatData->NumSplats));
+      iSourceOffset += pSplatData->NumSplats;
+    }
+  }
+  if (bUpdateSplats)
+  {
+    aStableRanges.StableSort([](const TPair<uint32, FIntPoint>& A, const TPair<uint32, FIntPoint>& B)
+    {
+      return A.Key < B.Key;
+    });
+    aStableOrderIndices.Reserve(iSplatCount);
+    for (const auto& sRange : aStableRanges)
+    {
+      for (int32 iLocalIndex = 0; iLocalIndex < sRange.Value.Y; ++iLocalIndex)
+      {
+        aStableOrderIndices.Add(uint32(sRange.Value.X + iLocalIndex));
+      }
     }
   }
   this->_tilesDirty = false;
@@ -793,17 +916,22 @@ bool UCesiumGaussianSplatDataInterface::QueueUpdateForWorld(
     pData->mpCompletion->Invalidate();
   }
   pData->DispatchConfirmation = MakeShared<FCesiumSplatDispatchConfirmation, ESPMode::ThreadSafe>();
-  pData->mpCompletion = MakeShared<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe>(iSplatCount, pData->DispatchConfirmation);
+  pData->mpCompletion = MakeShared<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe>(iSimulationSlotCount, pData->DispatchConfirmation);
   // 同一渲染命令切换瓦块索引与变换，未暂停的 Niagara 不会读到两代数据的组合。
   ENQUEUE_RENDER_COMMAND(FUpdateCesiumGaussianSplatBatch)
   ([pProxy, pConfirmation = pData->DispatchConfirmation, pCompletion = pData->mpCompletion, aTileTransforms = MoveTemp(aTileTransforms),
-    aSplatData = MoveTemp(aSplatData), iSHCoefficientCount, iSplatCount, bUpdateSplats](FRHICommandListImmediate& RHICmdList)
+    aSplatData = MoveTemp(aSplatData), aStableOrderIndices = MoveTemp(aStableOrderIndices), iSHCoefficientCount,
+    iSplatCount, iSimulationSlotCount, bUpdateSplats](FRHICommandListImmediate& RHICmdList)
   {
     if (bUpdateSplats)
     {
       // 渲染线程通过 LockBuffer、Memcpy、UnlockBuffer 上传 CPU 原始点属性，供 ComputeSplat 读取。
-      updatePerSplatData(RHICmdList, aSplatData, iSHCoefficientCount, iSplatCount, *pProxy);
+      updatePerSplatData(RHICmdList, aSplatData, aStableOrderIndices, iSHCoefficientCount, iSplatCount, *pProxy);
     }
+    // 批次更新后禁止把旧选择继续发布给新输入。
+    pProxy->mpSelection.Reset();
+    pProxy->mpPresentedSelection.Reset();
+    pProxy->mnSimulationSlotCount = iSimulationSlotCount;
     // 上传瓦块变换及可见性；仅更新瓦块信息时复用已有的原始点属性 Buffer。
     updateTileTransforms(RHICmdList, aTileTransforms, pProxy->TileTransformsBuffer);
     pProxy->DispatchConfirmation = pConfirmation;

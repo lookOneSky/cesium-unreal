@@ -18,7 +18,6 @@
 #include "CesiumGltfComponent.h"
 #pragma region das
 #include "CesiumGaussianSplatSubsystem.h"
-#include "DasGaussianSplatCull.h"
 #include "CesiumGltfVoxelComponent.h"
 #include <algorithm>
 #pragma endregion
@@ -69,6 +68,7 @@ THIRD_PARTY_INCLUDES_START
 
 #pragma region Das
 #include "Misc/FileHelper.h"
+#include "Misc/ConfigCacheIni.h"
 #include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonReader.h"
@@ -84,6 +84,11 @@ THIRD_PARTY_INCLUDES_START
 THIRD_PARTY_INCLUDES_END
 
 FCesium3DTilesetLoadFailure OnCesium3DTilesetLoadFailure{};
+
+#pragma region das
+// 由外部模块在游戏线程注册，供高斯提交和替代资源检查共用。
+static ACesium3DTileset::FGaussianSplatTileSubmitFilter GGaussianSplatTileSubmitFilter = nullptr;
+#pragma endregion
 
 #if WITH_EDITOR
 #include "Editor.h"
@@ -1171,7 +1176,7 @@ void ACesium3DTileset::LoadTileset() {
 
   Cesium3DTilesSelection::TilesetOptions options;
 #pragma region das
-  options.loadOnlyLod0 = this->LoadOnlyLod0;
+  options.loadOnlyLod0 = this->ShouldLoadOnlyLod0();
 #pragma endregion
 
   options.ellipsoid = pNativeEllipsoid;
@@ -1354,6 +1359,11 @@ void ACesium3DTileset::LoadTileset() {
 }
 
 void ACesium3DTileset::DestroyTileset() {
+#pragma region das
+  // 内容释放前推进代次，避免高斯队列复用旧瓦块。
+  ++this->mnGaussianSplatContentGeneration;
+  this->maTilesetViews.clear();
+#pragma endregion
   if (this->_cesiumViewExtension) {
     this->_cesiumViewExtension = nullptr;
   }
@@ -1933,8 +1943,8 @@ void removeVisibleTilesFromList(
 #pragma region das
 using FSelectionTile = Cesium3DTilesSelection::Tile;
 
-// 结构节点无需绘制；模型必须具备实际绘制资源，高斯瓦块还需已在共享 Niagara 实例中呈现。
-bool isReplacementReady(const FSelectionTile& tile, const UCesiumGaussianSplatSubsystem* pSplats)
+// 结构节点无需绘制；允许提交的高斯瓦块需在共享 Niagara 实例中呈现。
+bool isReplacementReady(const FSelectionTile& tile, const ACesium3DTileset& Tileset, const UCesiumGaussianSplatSubsystem* pSplats)
 {
   if (tile.getState() != Cesium3DTilesSelection::TileLoadState::Done)
   {
@@ -1950,17 +1960,17 @@ bool isReplacementReady(const FSelectionTile& tile, const UCesiumGaussianSplatSu
   {
     return false;
   }
-  bool bHasDrawableContent = false;
+  bool bHasReplacementContent = false;
   for (const USceneComponent* pChild : pGltf->GetAttachChildren())
   {
     if (const auto* pSplat = Cast<UCesiumGltfGaussianSplatComponent>(pChild))
     {
-      // 距离裁剪的细节无需显示；靠近后仍须等待真实 GPU 呈现，避免提前隐藏父块。
-      if ((!pSplats || !pSplats->HasPresentedSplat(pSplat)) && !FDasGaussianSplatCull::ShouldCull(pSplat))
+      // 跳过提交的高斯无需等待 GPU 呈现，仍需检查同瓦块的其他渲染资源。
+      if ((!pSplats || !pSplats->HasPresentedSplat(pSplat)) && Tileset.ShouldSubmitGaussianSplatTile(tile))
       {
         return false;
       }
-      bHasDrawableContent = true;
+      bHasReplacementContent = true;
     }
     else if (const auto* pMesh = Cast<UStaticMeshComponent>(pChild))
     {
@@ -1972,26 +1982,26 @@ bool isReplacementReady(const FSelectionTile& tile, const UCesiumGaussianSplatSu
       {
         return false;
       }
-      bHasDrawableContent = true;
+      bHasReplacementContent = true;
     }
     else if (Cast<UCesiumGltfVoxelComponent>(pChild))
     {
       // 体素瓦块由瓦块集共用的渲染器绘制。
-      bHasDrawableContent = true;
+      bHasReplacementContent = true;
     }
   }
-  return bHasDrawableContent;
+  return bHasReplacementContent;
 }
 
 // 仅在替代资源尚未就绪的 REPLACE 分支上保留旧瓦块，维持当前画面覆盖。
-TSet<const FSelectionTile*> findTilesWaitingForReplacement(const Cesium3DTilesSelection::ViewUpdateResult& result, const std::vector<FSelectionTile::ConstPointer>& tilesToHide)
+TSet<const FSelectionTile*> findTilesWaitingForReplacement(const ACesium3DTileset& Tileset, const Cesium3DTilesSelection::ViewUpdateResult& result, const std::vector<FSelectionTile::ConstPointer>& tilesToHide)
 {
   TSet<const FSelectionTile*> unreadyTiles;
   TSet<const FSelectionTile*> keepVisible;
   const auto* pSplats = UCesiumGaussianSplatSubsystem::Get();
   for (const auto& pTile : result.tilesToRenderThisFrame)
   {
-    if (isReplacementReady(*pTile, pSplats))
+    if (isReplacementReady(*pTile, Tileset, pSplats))
     {
       continue;
     }
@@ -2468,11 +2478,55 @@ static void updateTileFades(const auto& tiles, bool fadingIn, const TSet<const F
 }
 
 #pragma region das
+bool ACesium3DTileset::ShouldLoadOnlyLod0() const
+{
+#if PLATFORM_ANDROID
+  if (!this->LoadOnlyLod0 && this->TilesetSource == ETilesetSource::FromUrl)
+  {
+    // 只对项目明确列出的高斯数据启用最粗层，避免影响普通瓦块集。
+    static const TArray<FString> saCoarseOnlyTilesetUrls = []()
+    {
+      TArray<FString> aUrls;
+      GConfig->GetArray(
+          TEXT("Cesium.GaussianSplat"),
+          TEXT("CoarseOnlyTilesetUrls"),
+          aUrls,
+          GEngineIni);
+      return aUrls;
+    }();
+    for (const FString& sUrl : saCoarseOnlyTilesetUrls)
+    {
+      if (this->Url.Equals(sUrl, ESearchCase::CaseSensitive))
+      {
+        return true;
+      }
+    }
+  }
+#endif
+  return this->LoadOnlyLod0;
+}
+
 // 仅在开启 LOD0 保留、允许正常细化且未进入电影捕获时启用预加载。
 bool ACesium3DTileset::ShouldPreloadLod0() const
 {
-  return !this->LoadOnlyLod0 &&
+  return !this->ShouldLoadOnlyLod0() &&
          !this->_captureMovieMode && this->_pTileset && this->_pTileset->mbRemainlevel0;
+}
+
+uint64 ACesium3DTileset::GetGaussianSplatContentGeneration() const
+{
+  return this->mnGaussianSplatContentGeneration;
+}
+
+void ACesium3DTileset::SetGaussianSplatTileSubmitFilter(FGaussianSplatTileSubmitFilter pFilter)
+{
+  check(IsInGameThread());
+  GGaussianSplatTileSubmitFilter = pFilter;
+}
+
+bool ACesium3DTileset::ShouldSubmitGaussianSplatTile(const Cesium3DTilesSelection::Tile& Tile) const
+{
+  return !GGaussianSplatTileSubmitFilter || GGaussianSplatTileSubmitFilter(Tile, this->maTilesetViews);
 }
 #pragma endregion
 
@@ -2483,7 +2537,7 @@ void ACesium3DTileset::Tick(float DeltaTime) {
 #pragma region das
   // Clear the previous mode's tile selection and load queues when switching.
   if (this->_pTileset &&
-      this->_pTileset->getOptions().loadOnlyLod0 != this->LoadOnlyLod0)
+      this->_pTileset->getOptions().loadOnlyLod0 != this->ShouldLoadOnlyLod0())
   {
     this->_destroyOnNextTick = true;
   }
@@ -2570,7 +2624,12 @@ void ACesium3DTileset::Tick(float DeltaTime) {
 
   UCesiumEllipsoid* ellipsoid = this->ResolveGeoreference()->GetEllipsoid();
 
-  std::vector<Cesium3DTilesSelection::ViewState> frustums;
+#pragma region das
+  // 缓存遍历使用的相机，供外部提交筛选复用。
+  auto& frustums = this->maTilesetViews;
+  frustums.clear();
+  frustums.reserve(cameras.size());
+#pragma endregion
   for (const FCesiumCamera& camera : cameras) {
     frustums.push_back(CreateViewStateFromViewParameters(
         camera,
@@ -2645,7 +2704,7 @@ void ACesium3DTileset::Tick(float DeltaTime) {
   if (options.forbidHoles && options.mbForbidHolesStrict &&
       (!this->_tilesToHideNextFrame.empty() || (this->UseLodTransitions && !pResult->tilesFadingOut.empty())))
   {
-    keepVisible = findTilesWaitingForReplacement(*pResult, this->_tilesToHideNextFrame);
+    keepVisible = findTilesWaitingForReplacement(*this, *pResult, this->_tilesToHideNextFrame);
   }
   hideTiles(this->_tilesToHideNextFrame, keepVisible);
 #pragma endregion

@@ -293,11 +293,6 @@ FCesiumGltfGaussianSplatData::FCesiumGltfGaussianSplatData(
     this->Scales[i * 4 + 2] =
         scaleView[i].z * CesiumPrimitiveData::positionScaleFactor;
     this->Scales[i * 4 + 3] = 0.0;
-#pragma region das
-    // 在已有解码循环内缓存最大尺度，裁剪时无需逐帧遍历高斯点。
-    this->mfMaxSplatScale = FMath::Max(this->mfMaxSplatScale,
-        FMath::Max3(FMath::Abs(this->Scales[i * 4]), FMath::Abs(this->Scales[i * 4 + 1]), FMath::Abs(this->Scales[i * 4 + 2])));
-#pragma endregion
   }
 
   const std::unordered_map<std::string, int32_t>::const_iterator rotationIt =

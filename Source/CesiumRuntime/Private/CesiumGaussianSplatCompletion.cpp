@@ -115,7 +115,7 @@ void FCesiumGaussianSplatCompletion::BindShaderParameters(const FNiagaraDataInte
       Context.GetSystemInstanceID() != pConfirmation->SystemInstanceId || !pSystemParameters ||
       reinterpret_cast<const FNiagaraSystemParameters*>(pSystemParameters)->EngineTickCount < pConfirmation->FirstTick ||
       !sProxy.PositionsBuffer.SRV.IsValid() || !Context.IsResourceBound(&Params.Positions) ||
-      pCompletion->mnExpectedSplatCount <= 0 || pCompletion->mnExpectedSplatCount != Params.SplatBufferCount ||
+      pCompletion->mnExpectedSplatCount <= 0 || pCompletion->mnExpectedSplatCount != Params.SimulationSlotCount ||
       !sStage.bFirstStage || !sStage.bLastStage || !sStage.bSetDataToRender || !Context.IsResourceBound(&Params.Coverage))
   {
     return;

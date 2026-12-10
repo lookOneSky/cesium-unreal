@@ -3,13 +3,13 @@
 #pragma region das
 #include "CesiumGaussianSplatRenderer.h"
 
+#include "CesiumGaussianSplatCulling.h"
 #include "CesiumGaussianSplatDataInterface.h"
 #include "CesiumGaussianSplatDepthBatch.h"
 #include "CesiumGaussianSplatNiagaraComponent.h"
 #include "CesiumGaussianSplatSubsystem.h"
 #include "CesiumGltfGaussianSplatComponent.h"
 #include "CesiumRuntime.h"
-#include "DasGaussianSplatCull.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
@@ -17,20 +17,12 @@
 #include "NiagaraEmitterHandle.h"
 #include "NiagaraFunctionLibrary.h"
 #include "NiagaraSceneProxy.h"
+#include "NiagaraSpriteRendererProperties.h"
 #include "NiagaraSystem.h"
 #include "NiagaraSystemInstance.h"
 #include "NiagaraSystemInstanceController.h"
 #include "RHIGlobals.h"
 #include "Runtime/Launch/Resources/Version.h"
-
-// 裸组件指针只在本次 Tick 内使用，上传命令捕获共享的高斯点数据。
-struct FCesiumGaussianSplatFrame
-{
-  TArray<const UCesiumGltfGaussianSplatComponent*> maResidentComponents;
-  TArray<FObjectKey> maResidentKeys;
-  TSet<FObjectKey> msetVisibleComponentKeys;
-  int32 mnResidentSplatCount = 0;
-};
 
 FCesiumGaussianSplatRenderer::FCesiumGaussianSplatRenderer() = default;
 FCesiumGaussianSplatRenderer::~FCesiumGaussianSplatRenderer() = default;
@@ -53,8 +45,20 @@ void FCesiumGaussianSplatRenderer::Tick(UWorld* pWorld, TConstArrayView<const UC
     return;
   }
   this->setComponentRenderingEnabled(this->mpBackgroundNiagaraComponent.Get(), false);
+  // 前台重建后重新观察需求，避免已消费的任务无法恢复。
+  if (this->moptPresentedSystemInstanceId.IsSet() && !this->isPresentedBatchValid(pWorld))
+  {
+    this->clearPresentedBatch();
+    this->msTilesQueue.ResetObservedTiles();
+    ++this->mnRefreshVersion;
+  }
   FCesiumGaussianSplatFrame sFrame;
-  this->collectFrame(pWorld, Components, sFrame);
+  const bool bBatchInFlight = this->meBatchState == ECesiumGaussianSplatBatchState::Uploading ||
+      this->meBatchState == ECesiumGaussianSplatBatchState::WaitingForGPU;
+  if (this->msTilesQueue.Update(pWorld, Components, bBatchInFlight, sFrame))
+  {
+    this->RequestRefresh();
+  }
   this->updateBatch(pWorld, sFrame);
 }
 
@@ -85,71 +89,21 @@ void FCesiumGaussianSplatRenderer::Shutdown()
   this->mpLastCreatedWorld.Reset();
 }
 
-void FCesiumGaussianSplatRenderer::collectFrame(UWorld* pWorld, TConstArrayView<const UCesiumGltfGaussianSplatComponent*> Components, FCesiumGaussianSplatFrame& Frame) const
-{
-  // 仅收集当前世界中已注册且数据有效的驻留 LOD0 和可见细节。
-  TArray<const UCesiumGltfGaussianSplatComponent*> aVisibleDetails;
-  for (const UCesiumGltfGaussianSplatComponent* pComponent : Components)
-  {
-    if (!IsValid(pComponent) || pComponent->GetWorld() != pWorld || !pComponent->IsRegistered() ||
-        !pComponent->GetSplatData() || pComponent->GetSplatData()->NumSplats == 0)
-    {
-      continue;
-    }
-    if (pComponent->ShouldKeepLod0Resident())
-    {
-      // 把 LOD0 放在稳定的 GPU 前缀，细节数变化时当前粒子数仍能覆盖已预热的点。
-      Frame.maResidentComponents.Add(pComponent);
-    }
-    else if (pComponent->IsVisible())
-    {
-      // 整块裁掉明显过远的细节，不加入本批上传数据和粒子数量。
-      if (FDasGaussianSplatCull::ShouldCull(pComponent))
-      {
-        continue;
-      }
-      aVisibleDetails.Add(pComponent);
-    }
-    else
-    {
-      continue;
-    }
-    Frame.mnResidentSplatCount += pComponent->GetSplatData()->NumSplats;
-    if (pComponent->IsVisible())
-    {
-      Frame.msetVisibleComponentKeys.Emplace(pComponent);
-    }
-  }
-  Frame.maResidentComponents.Append(aVisibleDetails);
-  Frame.maResidentKeys.Reserve(Frame.maResidentComponents.Num());
-  for (const auto* pComponent : Frame.maResidentComponents)
-  {
-    Frame.maResidentKeys.Emplace(pComponent);
-  }
-}
-
 void FCesiumGaussianSplatRenderer::updateBatch(UWorld* pWorld, FCesiumGaussianSplatFrame& Frame)
 {
   // 只记录最新需求，已经提交的后台批次保持不变。
+  const int32 iSimulationSlotCount = FCesiumGaussianSplatCulling::GetSimulationSlotCount(Frame.mnResidentSplatCount);
   if (Frame.maResidentKeys != this->maLatestResidentComponents || Frame.mnResidentSplatCount != this->mnLatestSplatCount ||
+      iSimulationSlotCount != this->mnLatestSimulationSlotCount ||
       Frame.msetVisibleComponentKeys.Num() != this->msetLatestVisibleComponents.Num() ||
       !Frame.msetVisibleComponentKeys.Includes(this->msetLatestVisibleComponents))
   {
     this->maLatestResidentComponents = Frame.maResidentKeys;
     this->msetLatestVisibleComponents = Frame.msetVisibleComponentKeys;
     this->mnLatestSplatCount = Frame.mnResidentSplatCount;
+    this->mnLatestSimulationSlotCount = iSimulationSlotCount;
     ++this->mnRefreshVersion;
   }
-  // 前台实例重置或数据失效后，撤销旧的呈现确认并重新准备。
-  if (this->moptPresentedSystemInstanceId.IsSet())
-  {
-    if (!this->isPresentedBatchValid(pWorld))
-    {
-      this->clearPresentedBatch();
-      ++this->mnRefreshVersion;
-    }
-  }
-
   // 先等待旧实例的渲染资源释放，再复用后台组件。
   if (this->meBatchState == ECesiumGaussianSplatBatchState::Retiring)
   {
@@ -233,14 +187,19 @@ void FCesiumGaussianSplatRenderer::updateBatch(UWorld* pWorld, FCesiumGaussianSp
   {
     pDataInterface->MarkDirty();
     // 提交成功后固定组件、边界和版本，暂停模拟直到上传完成。
-    if (pDataInterface->QueueUpdateForWorld(pWorld, Frame.maResidentComponents, Frame.msetVisibleComponentKeys, Frame.mnResidentSplatCount))
+    if (pDataInterface->QueueUpdateForWorld(pWorld, Frame.maRenderData, Frame.mnResidentSplatCount, iSimulationSlotCount))
     {
+      this->msTilesQueue.OnBatchSubmitted(Frame);
       this->maQueuedResidentComponents = MoveTemp(Frame.maResidentKeys);
       this->msetQueuedVisibleComponents = MoveTemp(Frame.msetVisibleComponentKeys);
-      this->msQueuedBounds = this->calculateBounds(Frame.maResidentComponents);
+      this->msQueuedBounds = this->calculateBounds(Frame.maRenderData);
       this->moptSystemInstanceId = pInstance->GetId();
       this->mnQueuedVersion = this->mnRefreshVersion;
       this->mnSplatCount = Frame.mnResidentSplatCount;
+      this->mnQueuedSimulationSlotCount = iSimulationSlotCount;
+      // 记录 GPU 选择前的完整输入，实例 ID 用于对照选择日志。
+      UE_LOG(LogCesium, Log, TEXT("Gaussian splat batch submitted: Instance=%llu Tiles=%d SubmittedSplats=%d NiagaraSlots=%d"),
+          this->moptSystemInstanceId.GetValue(), Frame.maTiles.Num(), Frame.mnResidentSplatCount, iSimulationSlotCount);
       this->mpBackgroundNiagaraComponent->SetSystemFixedBounds(this->msQueuedBounds);
       this->mpBackgroundNiagaraComponent->SetPaused(true);
       this->meBatchState = ECesiumGaussianSplatBatchState::Uploading;
@@ -253,7 +212,7 @@ void FCesiumGaussianSplatRenderer::updateBatch(UWorld* pWorld, FCesiumGaussianSp
     if (!pDataInterface->IsUpdatingForWorld(pWorld) &&
         this->setComponentRenderingEnabled(this->mpBackgroundNiagaraComponent.Get(), false))
     {
-      this->mpBackgroundNiagaraComponent->SetVariableInt(FName(TEXT("SplatCount")), this->mnSplatCount);
+      this->mpBackgroundNiagaraComponent->SetVariableInt(FName(TEXT("SplatCount")), this->mnQueuedSimulationSlotCount);
       this->mpBackgroundNiagaraComponent->SetPaused(false);
       this->moptTickBeforePresentation = pInstance->GetTickCount();
       pDataInterface->RequestCompletionCheck(pWorld, pInstance->GetId(), pInstance->GetTickCount());
@@ -264,6 +223,13 @@ void FCesiumGaussianSplatRenderer::updateBatch(UWorld* pWorld, FCesiumGaussianSp
   if (this->meBatchState == ECesiumGaussianSplatBatchState::WaitingForGPU &&
       this->isBackgroundReadyForPresentation(pWorld))
   {
+    if (!this->msTilesQueue.IsQueuedBatchCurrent(pWorld))
+    {
+      // Tileset 重载后的旧完成回调不得恢复旧画面或确认新组件。
+      this->retireBackground();
+      ++this->mnRefreshVersion;
+      return;
+    }
     // 同帧交接完整画面，前台继续模拟相机相关属性，不再接收上传。
     this->setComponentRenderingEnabled(this->mpBackgroundNiagaraComponent.Get(), true);
     this->setComponentRenderingEnabled(this->mpPresentedNiagaraComponent.Get(), false);
@@ -285,22 +251,19 @@ void FCesiumGaussianSplatRenderer::updateBatch(UWorld* pWorld, FCesiumGaussianSp
           this->mnPresentedVersion, this->mnSplatCount, FMatrix44f(this->mpPresentedNiagaraComponent->GetComponentTransform().ToMatrixWithScale()),
           this->msPresentedBounds, sPrimitiveId);
     }
+    this->msTilesQueue.OnBatchPresented();
     this->retireBackground();
   }
 }
 
 FBox FCesiumGaussianSplatRenderer::calculateBounds(
-    const TArray<const UCesiumGltfGaussianSplatComponent*>& Components) const
+    const TArray<FCesiumGaussianSplatRenderData>& RenderData) const
 {
   FBox Bounds(ForceInit);
-  for (const UCesiumGltfGaussianSplatComponent* Component : Components) {
-    if (!Component)
-    {
-      continue; // 已卸载的 GPU 槽会在可见性更新中隐藏。
-    }
-    const FBox& ActorBounds = Component->GetSplatData()->Bounds;
+  for (const FCesiumGaussianSplatRenderData& sData : RenderData) {
+    const FBox& ActorBounds = sData.mpSplatData->Bounds;
     // 解码器直接填写 Min/Max；构造有效盒后再变换，涵盖旋转后的八个角。
-    Bounds += FBox(ActorBounds.Min, ActorBounds.Max).TransformBy(Component->GetComponentTransform());
+    Bounds += FBox(ActorBounds.Min, ActorBounds.Max).TransformBy(sData.msComponentToWorld);
   }
   return Bounds.IsValid ? Bounds.ExpandBy(1.0) : FBox(FVector(-1.0), FVector(1.0));
 }
@@ -391,10 +354,25 @@ bool FCesiumGaussianSplatRenderer::initializeNiagaraComponents(ACesiumGaussianSp
   for (const FNiagaraEmitterHandle& EmitterHandle : pSystem->GetEmitterHandles())
   {
     FVersionedNiagaraEmitterData* pEmitterData = EmitterHandle.GetEmitterData();
-    if (pEmitterData && pEmitterData->AllocationMode == EParticleAllocationMode::AutomaticEstimate)
+    if (!pEmitterData)
+    {
+      continue;
+    }
+    if (pEmitterData->AllocationMode == EParticleAllocationMode::AutomaticEstimate)
     {
       pEmitterData->AllocationMode = EParticleAllocationMode::ManualEstimate;
       pEmitterData->PreAllocationCount = 0;
+    }
+    // 旧高斯资产通过 GPU 距离裁剪压紧绘制数量。
+    for (UNiagaraRendererProperties* pRenderer : pEmitterData->GetRenderers())
+    {
+      if (UNiagaraSpriteRendererProperties* pSprite = Cast<UNiagaraSpriteRendererProperties>(pRenderer))
+      {
+        pSprite->bEnableCameraDistanceCulling = true;
+        pSprite->MinCameraDistance = 0.0f;
+        // 给有效点保留地球尺度的距离。
+        pSprite->MaxCameraDistance = 1.0e10f;
+      }
     }
   }
   TInlineComponentArray<UNiagaraComponent*> aNiagaraComponents(&Actor);
@@ -467,9 +445,11 @@ void FCesiumGaussianSplatRenderer::resetPresentation()
 {
   // 清空两侧批次快照、版本和释放栅栏，回到初始空闲状态。
   this->resetBackgroundBatch();
+  this->msTilesQueue.Reset();
   this->maLatestResidentComponents.Reset();
   this->msetLatestVisibleComponents.Reset();
   this->mnLatestSplatCount = 0;
+  this->mnLatestSimulationSlotCount = 0;
   this->msetPresentedVisibleComponents.Reset();
   this->msPresentedBounds.Init();
   this->moptPresentedSystemInstanceId.Reset();
@@ -482,7 +462,9 @@ void FCesiumGaussianSplatRenderer::resetPresentation()
 void FCesiumGaussianSplatRenderer::resetBackgroundBatch()
 {
   // 后台重建不能清除仍在显示的前台确认。
+  this->msTilesQueue.ResetBackgroundBatch();
   this->mnSplatCount = 0;
+  this->mnQueuedSimulationSlotCount = 0;
   this->maQueuedResidentComponents.Reset();
   this->msetQueuedVisibleComponents.Reset();
   this->msQueuedBounds.Init();
@@ -519,6 +501,7 @@ void FCesiumGaussianSplatRenderer::clearPresentedBatch()
     this->mpPresentedNiagaraComponent->DestroyInstanceNotComponent();
   }
   this->msetPresentedVisibleComponents.Reset();
+  this->msTilesQueue.ClearPresentedBatch();
   this->msPresentedBounds.Init();
   this->moptPresentedSystemInstanceId.Reset();
   this->mnPresentedVersion = 0;

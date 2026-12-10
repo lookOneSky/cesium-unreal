@@ -101,10 +101,6 @@ struct FCesiumGltfGaussianSplatData {
   FCesiumGltfGaussianSplatData(
       const CesiumGltf::Model& model,
       const CesiumGltf::MeshPrimitive& meshPrimitive);
-#pragma region das
-  // 解码时缓存最大单球轴尺度，供 CPU 瓦块粗裁剪使用。
-  float mfMaxSplatScale = 0.0f;
-#pragma endregion
 };
 
 /**

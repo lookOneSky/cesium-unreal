@@ -392,6 +392,12 @@ public:
   bool LoadOnlyLod0 = false;
 #pragma endregion
 
+#pragma region das
+  // 缓存高斯瓦块并按顺序呈现，关闭后使用原有提交方式。
+  UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Cesium|Gaussian Splatting")
+  bool UseGaussianSplatRenderQueue = true;
+#pragma endregion
+
   /**
    * Scale Level-of-Detail by Display DPI. This increases the performance for
    * mobile devices and high DPI screens.
@@ -1288,6 +1294,15 @@ public:
   // 判断当前设置是否允许预加载并保留各分支的 LOD0。
   bool ShouldPreloadLod0() const;
 
+  // 获取高斯缓存对应的内容代次。
+  uint64 GetGaussianSplatContentGeneration() const;
+
+  // 游戏线程的 Niagara 提交回调收到当前瓦块和最近一次遍历的视图，返回 false 时跳过提交。
+  using FGaussianSplatTileSubmitFilter = bool (*)(const Cesium3DTilesSelection::Tile&, const std::vector<Cesium3DTilesSelection::ViewState>&);
+  // 传入 nullptr 时恢复默认提交行为。
+  static void SetGaussianSplatTileSubmitFilter(FGaussianSplatTileSubmitFilter pFilter);
+  bool ShouldSubmitGaussianSplatTile(const Cesium3DTilesSelection::Tile& Tile) const;
+
   // 获取相机，保留派生类的相机收集逻辑。
   std::vector<FCesiumCamera> CollectCameras();
 
@@ -1350,6 +1365,8 @@ protected:
 #pragma endregion
 
 private:
+  // 合并 Actor 的最粗层开关与 Android 项目的高斯瓦块集配置。
+  bool ShouldLoadOnlyLod0() const;
   void LoadTileset();
 
   static Cesium3DTilesSelection::ViewState CreateViewStateFromViewParameters(
@@ -1671,5 +1688,13 @@ public:
 	std::mutex mmutexSlowTile;
   TSet<FString> msetNeedSetSlow;
 	TMap<FString, float> mTile2Time;
+#pragma endregion
+
+#pragma region das
+private:
+  // 瓦块集销毁或重建时使旧高斯缓存失效。
+  uint64 mnGaussianSplatContentGeneration = 0;
+  // 遍历与 Niagara 提交筛选共用的原生相机视图。
+  std::vector<Cesium3DTilesSelection::ViewState> maTilesetViews;
 #pragma endregion
 };

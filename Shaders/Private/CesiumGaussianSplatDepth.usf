@@ -1,15 +1,13 @@
 // #region das
 #include "/Engine/Private/Common.ush"
-#include "/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatProjection.ush"
 
 Buffer<uint> TileIndices;
 Buffer<float4> TileTransforms;
 Buffer<float4> Positions;
-Buffer<float4> Scales;
-Buffer<float4> Orientations;
 Buffer<float4> Colors;
+Buffer<uint> SelectedIndices;
+Buffer<float4> ProjectedSprites;
 float4x4 SystemLocalToWorld;
-float4x4 SystemWorldToLocal;
 float2 InvTargetSize;
 uint SplatCount;
 float AlphaThreshold;
@@ -31,34 +29,28 @@ FCesiumSplatDepthVertex MainVS(uint VertexId : SV_VertexID, uint InstanceId : SV
   {
     return Result;
   }
-  uint TileOffset = TileIndices[InstanceId] * 10;
+  // 间接实例列表与颜色使用同一份预算，不再提交被剔除的源点。
+  uint SourceIndex = SelectedIndices[InstanceId];
+  if (SourceIndex >= SplatCount)
+  {
+    return Result;
+  }
+  uint TileOffset = TileIndices[SourceIndex] * 10;
   float4 TileScaleVisibility = TileTransforms[TileOffset + 8];
   if (TileScaleVisibility.w == 0.0)
   {
     return Result;
   }
   float4x4 TileMatrix = float4x4(TileTransforms[TileOffset], TileTransforms[TileOffset + 1], TileTransforms[TileOffset + 2], TileTransforms[TileOffset + 3]);
-  float4 Q = TileTransforms[TileOffset + 9];
-  float x = Q.x, y = Q.y, z = Q.z, w = Q.w;
-  float4x4 TileRotation = float4x4(
-      1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0,
-      2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0,
-      2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0,
-      0, 0, 0, 0);
-  float3 Position = mul(TileMatrix, float4(Positions[InstanceId].xyz, 1.0)).xyz;
-  float4 WorldPosition;
-  float4 DiscardPosition;
-  float2 SpriteSize;
-  float SpriteRotation;
-  bool Discarded;
-  if (!CesiumComputeSplatProjection(Position, TileScaleVisibility.xyz * Scales[InstanceId].xyz, Orientations[InstanceId], TileRotation, SystemLocalToWorld, SystemWorldToLocal, TileScaleVisibility.w, WorldPosition, DiscardPosition, SpriteSize, SpriteRotation, Discarded))
-  {
-    return Result;
-  }
+  float3 Position = mul(TileMatrix, float4(Positions[SourceIndex].xyz, 1.0)).xyz;
+  float4 WorldPosition = mul(float4(Position, 1.0), SystemLocalToWorld) + float4(LWCHackToFloat(PrimaryView.PreViewTranslation), 0.0);
+  float4 Sprite = ProjectedSprites[SourceIndex];
+  float2 SpriteSize = Sprite.xy;
+  float SpriteRotation = Sprite.z;
 
   static const float2 UVs[6] = { float2(0, 0), float2(0, 1), float2(1, 1), float2(0, 0), float2(1, 1), float2(1, 0) };
   Result.UV = UVs[VertexId];
-  Result.Alpha = Colors[InstanceId].a;
+  Result.Alpha = Colors[SourceIndex].a;
   // Match Niagara's Unaligned / FaceCameraPlane basis, including its downward UV axis.
   float3 Right0 = normalize(cross(-ResolvedView.ViewForward, ResolvedView.ViewUp));
   float3 Up0 = cross(-ResolvedView.ViewForward, Right0);

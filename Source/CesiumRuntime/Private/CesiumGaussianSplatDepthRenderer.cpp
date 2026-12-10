@@ -3,6 +3,7 @@
 #pragma region das
 #include "CesiumGaussianSplatDepthRenderer.h"
 #include "CesiumGaussianSplatDepthBatch.h"
+#include "CesiumGaussianSplatCulling.h"
 #include "CommonRenderResources.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "GlobalShader.h"
@@ -25,15 +26,14 @@ class FCesiumGaussianSplatDepthVS : public FGlobalShader
   BEGIN_SHADER_PARAMETER_STRUCT(FParameters, )
     SHADER_PARAMETER_STRUCT_REF(FViewUniformShaderParameters, View)
     SHADER_PARAMETER(FMatrix44f, SystemLocalToWorld)
-    SHADER_PARAMETER(FMatrix44f, SystemWorldToLocal)
     SHADER_PARAMETER(FVector2f, InvTargetSize)
     SHADER_PARAMETER(uint32, SplatCount)
     SHADER_PARAMETER_SRV(Buffer<uint>, TileIndices)
     SHADER_PARAMETER_SRV(Buffer<float4>, TileTransforms)
     SHADER_PARAMETER_SRV(Buffer<float4>, Positions)
-    SHADER_PARAMETER_SRV(Buffer<float4>, Scales)
-    SHADER_PARAMETER_SRV(Buffer<float4>, Orientations)
     SHADER_PARAMETER_SRV(Buffer<float4>, Colors)
+    SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, SelectedIndices)
+    SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<float4>, ProjectedSprites)
   END_SHADER_PARAMETER_STRUCT()
 
   static bool ShouldCompilePermutation(const FGlobalShaderPermutationParameters& Parameters);
@@ -84,6 +84,7 @@ IMPLEMENT_GLOBAL_SHADER(FCesiumGaussianSplatDepthPS, "/Plugin/CesiumForUnreal/Pr
 BEGIN_SHADER_PARAMETER_STRUCT(FCesiumGaussianSplatDepthPassParameters, )
   SHADER_PARAMETER_STRUCT_INCLUDE(FCesiumGaussianSplatDepthVS::FParameters, VS)
   SHADER_PARAMETER_STRUCT_INCLUDE(FCesiumGaussianSplatDepthPS::FParameters, PS)
+  RDG_BUFFER_ACCESS(DrawIndirectArgs, ERHIAccess::IndirectArgs)
   RENDER_TARGET_BINDING_SLOTS()
 END_SHADER_PARAMETER_STRUCT()
 
@@ -101,6 +102,12 @@ void FCesiumGaussianSplatDepthRenderer::AddPass(FRDGBuilder& GraphBuilder, const
   }
   const auto pBatch = FCesiumGaussianSplatDepthBatch::GetPresented_RenderThread(View.Family->Scene);
   if (!pBatch)
+  {
+    return;
+  }
+  const auto pSelection = pBatch->mpSelection;
+  if (!pSelection->mpSelectedIndices.IsValid() || !pSelection->mpProjectedSprites.IsValid() ||
+      !pSelection->mpDrawIndirectArgs.IsValid() || pSelection->mpViewFamily != View.Family)
   {
     return;
   }
@@ -123,16 +130,19 @@ void FCesiumGaussianSplatDepthRenderer::AddPass(FRDGBuilder& GraphBuilder, const
   TShaderMapRef<FCesiumGaussianSplatDepthPS> sPixelShader(GetGlobalShaderMap(View.GetFeatureLevel()));
   auto* pParameters = GraphBuilder.AllocParameters<FCesiumGaussianSplatDepthPassParameters>();
   pParameters->VS.View = View.ViewUniformBuffer;
-  pParameters->VS.SystemLocalToWorld = pBatch->mLocalToWorld;
-  pParameters->VS.SystemWorldToLocal = pBatch->mWorldToLocal;
+  pParameters->VS.SystemLocalToWorld = pSelection->mLocalToWorld;
   pParameters->VS.InvTargetSize = FVector2f(1.0f / sExtent.X, 1.0f / sExtent.Y);
   pParameters->VS.SplatCount = pBatch->mnSplatCount;
   pParameters->VS.TileIndices = pBatch->maViews[0];
   pParameters->VS.TileTransforms = pBatch->maViews[1];
   pParameters->VS.Positions = pBatch->maViews[2];
-  pParameters->VS.Scales = pBatch->maViews[3];
-  pParameters->VS.Orientations = pBatch->maViews[4];
   pParameters->VS.Colors = pBatch->maViews[5];
+  // 注册同一颜色帧的预算输出，RDG 跟踪筛选写入与深度读取依赖。
+  FRDGBufferRef pSelectedIndices = GraphBuilder.RegisterExternalBuffer(pSelection->mpSelectedIndices);
+  FRDGBufferRef pProjectedSprites = GraphBuilder.RegisterExternalBuffer(pSelection->mpProjectedSprites);
+  pParameters->VS.SelectedIndices = GraphBuilder.CreateSRV(pSelectedIndices, PF_R32_UINT);
+  pParameters->VS.ProjectedSprites = GraphBuilder.CreateSRV(pProjectedSprites, PF_A32B32G32R32F);
+  pParameters->DrawIndirectArgs = GraphBuilder.RegisterExternalBuffer(pSelection->mpDrawIndirectArgs);
   pParameters->PS.View = View.ViewUniformBuffer;
   pParameters->PS.AlphaThreshold = FMath::IsFinite(AlphaThreshold) ? FMath::Clamp(AlphaThreshold, 0.0001f, 1.0f) : 0.1f;
   pParameters->RenderTargets.DepthStencil = FDepthStencilBinding(DepthTarget, ERenderTargetLoadAction::ELoad,
@@ -155,7 +165,7 @@ void FCesiumGaussianSplatDepthRenderer::AddPass(FRDGBuilder& GraphBuilder, const
         SetShaderParameters(RHICmdList, sVertexShader, sVertexShader.GetVertexShader(), pParameters->VS);
         SetShaderParameters(RHICmdList, sPixelShader, sPixelShader.GetPixelShader(), pParameters->PS);
         RHICmdList.SetViewport(0, 0, 0.0f, sExtent.X, sExtent.Y, 1.0f);
-        RHICmdList.DrawPrimitive(0, 2, pBatch->mnSplatCount);
+        RHICmdList.DrawPrimitiveIndirect(pParameters->DrawIndirectArgs->GetIndirectRHICallBuffer(), 0);
       });
 }
 #pragma endregion

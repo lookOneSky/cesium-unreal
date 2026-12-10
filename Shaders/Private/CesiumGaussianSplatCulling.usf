@@ -1,0 +1,158 @@
+// #region das
+#include "/Engine/Private/Common.ush"
+#include "/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatProjection.ush"
+
+float4x4 SystemLocalToWorld;
+uint SplatCount;
+uint EyeIndex;
+uint MaxSelectedCount;
+Buffer<uint> StableOrder;
+Buffer<uint> TileIndices;
+Buffer<float4> TileTransforms;
+Buffer<float4> Positions;
+Buffer<float4> Scales;
+Buffer<float4> Orientations;
+Buffer<float4> Colors;
+Buffer<uint> SortedKeys;
+Buffer<uint> SortedValues;
+Buffer<uint> SelectionCount;
+RWBuffer<uint> OutKeys;
+RWBuffer<uint> OutValues;
+RWBuffer<uint> OutSelectedMask;
+RWBuffer<float4> OutProjectedSprites;
+RWBuffer<uint> OutSelectedIndices;
+RWBuffer<uint> OutSelectionCount;
+RWBuffer<uint> OutDrawIndirectArgs;
+
+#if CESIUM_CULL_STAGE == 1
+groupshared uint GroupSelectedCount;
+groupshared uint GroupOutputOffset;
+#endif
+
+[numthreads(64, 1, 1)]
+void MainCS(uint3 DispatchThreadId : SV_DispatchThreadID, uint GroupIndex : SV_GroupIndex)
+{
+  const uint Rank = DispatchThreadId.x;
+#if CESIUM_CULL_STAGE == 0
+  if (Rank >= SplatCount)
+  {
+    return;
+  }
+  // Preserve source indices and stable input order for exact key ties.
+  const uint Index = StableOrder[Rank];
+  if (EyeIndex == 0)
+  {
+    OutKeys[Rank] = 0xffffffff;
+    OutValues[Rank] = Index;
+    OutProjectedSprites[Index] = 0.0;
+  }
+  const uint TileOffset = TileIndices[Index] * 10;
+  const float4 TileScaleVisibility = TileTransforms[TileOffset + 8];
+  const float Alpha = Colors[Index].a;
+  if (TileScaleVisibility.w <= 0.0 || !isfinite(Alpha) || Alpha <= 0.0)
+  {
+    return;
+  }
+  const float4x4 TileMatrix = float4x4(TileTransforms[TileOffset], TileTransforms[TileOffset + 1], TileTransforms[TileOffset + 2], TileTransforms[TileOffset + 3]);
+  const float4 Q = TileTransforms[TileOffset + 9];
+  const float x = Q.x, y = Q.y, z = Q.z, w = Q.w;
+  const float4x4 TileRotation = float4x4(
+      1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 0,
+      2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x), 0,
+      2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y), 0,
+      0, 0, 0, 0);
+  const float3 Position = mul(TileMatrix, float4(Positions[Index].xyz, 1.0)).xyz;
+  float2 SpriteSize;
+  float SpriteRotation;
+  float3 TranslatedWorldPosition;
+  const bool EyeVisible = CesiumComputeSplatProjectionForView(
+      Position, TileScaleVisibility.xyz * Scales[Index].xyz, Orientations[Index], TileRotation,
+      SystemLocalToWorld, View.TranslatedWorldToView, View.ViewToClip, View.ClipToTranslatedWorld,
+      View.ViewSizeAndInvSize, LWCHackToFloat(PrimaryView.PreViewTranslation), SpriteSize, SpriteRotation, TranslatedWorldPosition);
+  if (!EyeVisible)
+  {
+    return;
+  }
+
+  const uint OtherEyeKey = EyeIndex == 0 ? 0xffffffffu : OutKeys[Rank];
+  if (OtherEyeKey == 0xffffffffu)
+  {
+    OutProjectedSprites[Index] = float4(SpriteSize, SpriteRotation, 0.0);
+  }
+  uint Key = 0u;
+  if (MaxSelectedCount < SplatCount)
+  {
+    // Positive float bits preserve distance order. Reserve all ones for rejected points.
+    const float3 CameraDelta = TranslatedWorldPosition - View.TranslatedWorldCameraOrigin;
+    const float DistanceSquared = dot(CameraDelta, CameraDelta);
+    Key = isfinite(DistanceSquared) ? asuint(DistanceSquared) : 0x7f7fffffu;
+  }
+  // Use the nearest distance among the eyes that can see the splat.
+  OutKeys[Rank] = min(OtherEyeKey, Key);
+#elif CESIUM_CULL_STAGE == 1
+  if (MaxSelectedCount < SplatCount)
+  {
+    if (Rank >= MaxSelectedCount)
+    {
+      return;
+    }
+    if (SortedKeys[Rank] == 0xffffffffu)
+    {
+      return;
+    }
+
+    const uint Index = SortedValues[Rank];
+    OutSelectedMask[Index] = 1;
+    OutSelectedIndices[Rank] = Index;
+
+    // The sorted candidates form a contiguous prefix. Its last rank owns the count.
+    if (Rank + 1u == MaxSelectedCount || SortedKeys[Rank + 1u] == 0xffffffffu)
+    {
+      OutSelectionCount[0] = Rank + 1u;
+    }
+    return;
+  }
+
+  if (GroupIndex == 0)
+  {
+    GroupSelectedCount = 0;
+    GroupOutputOffset = 0;
+  }
+  GroupMemoryBarrierWithGroupSync();
+
+  bool Selected = false;
+  uint Index = 0;
+  uint LocalOffset = 0;
+  if (Rank < MaxSelectedCount)
+  {
+    Selected = SortedKeys[Rank] != 0xffffffffu;
+    if (Selected)
+    {
+      Index = SortedValues[Rank];
+      OutSelectedMask[Index] = 1;
+      InterlockedAdd(GroupSelectedCount, 1, LocalOffset);
+    }
+  }
+  GroupMemoryBarrierWithGroupSync();
+
+  // Reserve one range per group to avoid a global atomic for each splat.
+  if (GroupIndex == 0 && GroupSelectedCount > 0)
+  {
+    InterlockedAdd(OutSelectionCount[0], GroupSelectedCount, GroupOutputOffset);
+  }
+  GroupMemoryBarrierWithGroupSync();
+  if (Selected)
+  {
+    OutSelectedIndices[GroupOutputOffset + LocalOffset] = Index;
+  }
+#else
+  if (Rank == 0)
+  {
+    OutDrawIndirectArgs[0] = 6;
+    OutDrawIndirectArgs[1] = SelectionCount[0];
+    OutDrawIndirectArgs[2] = 0;
+    OutDrawIndirectArgs[3] = 0;
+  }
+#endif
+}
+// #endregion

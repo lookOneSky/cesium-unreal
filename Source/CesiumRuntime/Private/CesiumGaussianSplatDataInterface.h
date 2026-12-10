@@ -10,6 +10,7 @@
 #pragma region das
 #include "RenderGraphFwd.h"
 #include "UObject/ObjectKey.h"
+#include <glm/mat4x4.hpp>
 #pragma endregion
 #include <optional>
 
@@ -19,6 +20,18 @@ class UCesiumGaussianSplatSubsystem;
 #pragma region das
 class UCesiumGltfGaussianSplatComponent;
 class FCesiumGaussianSplatCompletion;
+struct FCesiumGaussianSplatSelection;
+struct FCesiumGltfGaussianSplatData;
+
+// 提交时使用独立快照，等待队列和渲染命令不再访问瓦块组件。
+struct FCesiumGaussianSplatRenderData
+{
+  FObjectKey mkeyComponent;
+  TSharedPtr<const FCesiumGltfGaussianSplatData, ESPMode::ThreadSafe> mpSplatData;
+  glm::mat4 mMatrix = glm::mat4(1.0f);
+  FTransform msComponentToWorld;
+  bool mbVisible = false;
+};
 
 // 每批缓冲区持有独立的确认对象。实例和帧号仅由渲染线程访问，游戏线程只读取原子标志。
 struct FCesiumSplatDispatchConfirmation
@@ -59,6 +72,13 @@ struct FNiagaraDataInterfaceProxyCesiumGaussianSplats
   TSharedPtr<FCesiumSplatDispatchConfirmation, ESPMode::ThreadSafe> DispatchConfirmation;
   // 每个批次的完整性检测由独立共享对象管理。
   TSharedPtr<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe> mpCompletion;
+  // 批次的模拟槽位数，原始输入仍保留完整索引。
+  int32 mnSimulationSlotCount = 0;
+  // 排序使用独立源点排列。
+  FReadBuffer StableOrderBuffer;
+  // 当前模拟和已选作渲染输出的选择结果分别保活，避免后台覆盖前台拾取。
+  TSharedPtr<FCesiumGaussianSplatSelection, ESPMode::ThreadSafe> mpSelection;
+  TSharedPtr<FCesiumGaussianSplatSelection, ESPMode::ThreadSafe> mpPresentedSelection;
 #pragma endregion
 };
 
@@ -76,8 +96,15 @@ BEGIN_SHADER_PARAMETER_STRUCT(FGaussianSplatShaderParams, )
 #pragma region das
 // 输入点数限制有效索引范围，覆盖位图用于核验本次模拟处理了全部索引。
 SHADER_PARAMETER(int32, SplatBufferCount)
+SHADER_PARAMETER(int32, SimulationSlotCount)
 SHADER_PARAMETER(int32, CoverageEnabled)
 SHADER_PARAMETER_RDG_BUFFER_UAV(RWBuffer<uint>, Coverage)
+// GPU 选择结果在 Niagara 模拟前生成，作为 RDG 读取依赖绑定。
+SHADER_PARAMETER(int32, SelectionReady)
+SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, SelectedMask)
+SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, SelectedIndices)
+SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<uint>, SelectionCount)
+SHADER_PARAMETER_RDG_BUFFER_SRV(Buffer<float4>, ProjectedSprites)
 #pragma endregion
 SHADER_PARAMETER_SRV(Buffer<uint>, TileIndices)
 SHADER_PARAMETER_SRV(Buffer<float4>, TileTransforms)
@@ -117,6 +144,10 @@ public:
   // virtual bool HasPreSimulateTick() const override { return true; }
 #pragma endregion
   virtual bool CanExecuteOnTarget(ENiagaraSimTarget target) const override;
+#pragma region das
+  // 预算筛选需要本帧相机，调度到 PostInitViews 后执行。
+  virtual bool RequiresEarlyViewData() const override;
+#pragma endregion
 
   /**
    * Marks all render data dirty so it can be rewritten to the GPU at the next
@@ -140,9 +171,8 @@ public:
 #pragma region das
   // 查询是否需要完整重传高斯点属性，而非仅更新瓦块变换与可见性。
   bool AreSplatsDirty() const { return this->_splatsDirty; }
-  // 按驻留组件顺序提交本批输入，保留仅可见性更新所需的稳定槽位。
-  bool QueueUpdateForWorld(UWorld* pWorld, const TArray<const UCesiumGltfGaussianSplatComponent*>& aResidentComponents,
-                           const TSet<FObjectKey>& visibleComponents, int32 iSplatCount);
+  // 按快照顺序提交本批输入，保留仅可见性更新所需的稳定槽位。
+  bool QueueUpdateForWorld(UWorld* pWorld, const TArray<FCesiumGaussianSplatRenderData>& aRenderData, int32 iSplatCount, int32 iSimulationSlotCount);
   // 指定允许确认本批输出的 Niagara 实例及最早模拟帧。
   void RequestCompletionCheck(UWorld* pWorld, uint64 nSystemInstanceId, int32 nFirstTick);
   // 查询目标实例是否已在允许的模拟帧中绑定本批输入。

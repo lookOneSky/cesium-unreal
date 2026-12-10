@@ -10,27 +10,55 @@
 void {FunctionName}(
   float4x4 M_SystemLocalToWorld, 
   float4x4 M_SystemWorldToLocal,
-  int Index,
+  int SlotIndex,
   float3 CameraPosition,
   out float4 OutPosition,
   out float4 OutColor,
   out float2 OutSpriteSize,
-  out float OutSpriteRotation)
+  // #region das
+  out float OutSpriteRotation,
+  out int OutRendererVisibilityTag)
+  // #endregion
 {
   const int TileTransformsStride = 10;
 
   // #region das
   // 旧模拟帧可能仍使用上一批粒子数，先设置默认输出并拦截越界索引。
-  OutPosition = float4(0.0, 0.0, 0.0, 1.0);
+  // Route rejected splats outside the legacy Niagara renderer's GPU cull range.
+  float3 RejectedWorldPosition = LWCHackToFloat(PrimaryView.WorldViewOrigin) + float3(1.0e11, 0.0, 0.0);
+  OutPosition = mul(float4(RejectedWorldPosition, 1.0), M_SystemWorldToLocal);
   OutColor = 0.0;
   OutSpriteSize = 0.0;
   OutSpriteRotation = 0.0;
-  if (Index < 0 || Index >= {SplatBufferCount})
+  OutRendererVisibilityTag = 1;
+  if (SlotIndex < 0 || SlotIndex >= {SimulationSlotCount})
   {
     return;
   }
-  // 同一 dispatch 完成后再验证位图，合法早退也属于已处理索引。
-  CESIUM_GAUSSIAN_SPLAT_CONFIRM(Index, {CoverageEnabled}, {Coverage});
+  // Confirm the simulation slot even when it has no selected source this frame.
+  CESIUM_GAUSSIAN_SPLAT_CONFIRM(SlotIndex, {CoverageEnabled}, {Coverage});
+  if ({SelectionReady} == 0)
+  {
+    return;
+  }
+
+  int Index = SlotIndex;
+  if ({SimulationSlotCount} < {SplatBufferCount})
+  {
+    if (uint(SlotIndex) >= {SelectionCount}[0])
+    {
+      return;
+    }
+    Index = int({SelectedIndices}[SlotIndex]);
+    if (Index < 0 || Index >= {SplatBufferCount})
+    {
+      return;
+    }
+  }
+  else if ({SelectedMask}[Index] == 0)
+  {
+    return;
+  }
   // #endregion
 
   int TileIndex = {IndicesBuffer}[Index];
@@ -83,24 +111,17 @@ void {FunctionName}(
   float4 InOrientation = {OrientationsBuffer}[Index];
   float4 InColor = {ColorsBuffer}[Index];
 
-  // Set default output values
-  OutPosition = float4(InPosition, 1.0);
-  OutColor = float4(0.0, 0.0, 0.0, 0.0);
-  OutSpriteRotation = 0;
-  OutSpriteSize = float2(0.0, 0.0);
-
   // #region das
-  float4 WorldPos_H;
-  float4 DiscardPos;
-  bool bDiscarded;
-  if (!CesiumComputeSplatProjection(InPosition, InScale, InOrientation, InTileRotationMatrix, M_SystemLocalToWorld, M_SystemWorldToLocal, InVisibility, WorldPos_H, DiscardPos, OutSpriteSize, OutSpriteRotation, bDiscarded))
+  // Selection already tested both eyes; do not discard an alternate-eye point again.
+  float4 ProjectedSprite = {ProjectedSprites}[Index];
+  if (!all(isfinite(ProjectedSprite.xyz)) || any(ProjectedSprite.xy <= 0.0) || !all(isfinite(InPosition)))
   {
-    if (bDiscarded)
-    {
-      OutPosition = DiscardPos;
-    }
     return;
   }
+  OutPosition = float4(InPosition, 1.0);
+  OutSpriteSize = ProjectedSprite.xy;
+  OutSpriteRotation = ProjectedSprite.z;
+  float4 WorldPos_H = mul(float4(InPosition, 1.0f), M_SystemLocalToWorld) + float4(LWCHackToFloat(PrimaryView.PreViewTranslation), 0.0f);
   // #endregion
 
   // Compute the spherical harmonics.
@@ -171,4 +192,8 @@ void {FunctionName}(
 
     OutColor = InColor + float4(SHColor, 0.0);
   }
+  // #region das
+  // Sprite Renderer matches tag zero and removes all other particles from its draw.
+  OutRendererVisibilityTag = 0;
+  // #endregion
 }

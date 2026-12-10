@@ -3,6 +3,7 @@
 #pragma once
 
 #pragma region das
+#include "DasTilesQueueGaussianSplat.h"
 #include "CoreMinimal.h"
 #include "RenderCommandFence.h"
 #include "UObject/ObjectKey.h"
@@ -14,7 +15,6 @@ class UCesiumGltfGaussianSplatComponent;
 class UNiagaraComponent;
 class USceneComponent;
 class UWorld;
-struct FCesiumGaussianSplatFrame;
 
 // 后台批次仅在准备和退役期间持有运行实例。
 enum class ECesiumGaussianSplatBatchState : uint8
@@ -43,10 +43,9 @@ public:
   bool HasPresentedSplat(const UCesiumGltfGaussianSplatComponent* pComponent) const;
 
 private:
-  // 按帧收集驻留数据和可见组件，由批次状态机在提交时计算边界。
-  void collectFrame(UWorld* pWorld, TConstArrayView<const UCesiumGltfGaussianSplatComponent*> Components, FCesiumGaussianSplatFrame& Frame) const;
+  // 推进上传和呈现，输入快照由队列统一准备。
   void updateBatch(UWorld* pWorld, FCesiumGaussianSplatFrame& Frame);
-  FBox calculateBounds(const TArray<const UCesiumGltfGaussianSplatComponent*>& Components) const;
+  FBox calculateBounds(const TArray<FCesiumGaussianSplatRenderData>& RenderData) const;
   // 世界切换时重建运行状态，前后台组件分开准备和显示。
   void initializeForWorld(UWorld& InWorld);
   bool initializeNiagaraComponents(ACesiumGaussianSplatActor& Actor, USceneComponent& SceneComponent);
@@ -65,13 +64,18 @@ private:
   TWeakObjectPtr<UNiagaraComponent> mpPresentedNiagaraComponent;
   TWeakObjectPtr<ACesiumGaussianSplatActor> mpNiagaraActor;
   TWeakObjectPtr<UWorld> mpLastCreatedWorld;
-  // 当前提交的后台批次需要生成的粒子数。
+  // The depth batch uses the raw input count. Niagara uses the frozen simulation slot count.
   int32 mnSplatCount = 0;
+  int32 mnQueuedSimulationSlotCount = 0;
+
+  // 瓦块排序、截断和补排集中在独立队列中。
+  FDasTilesQueueGaussianSplat msTilesQueue;
 
   // 新需求只更新最新快照，不改写已经提交的批次。
   TArray<FObjectKey> maLatestResidentComponents;
   TSet<FObjectKey> msetLatestVisibleComponents;
   int32 mnLatestSplatCount = 0;
+  int32 mnLatestSimulationSlotCount = 0;
   // 提交批次和前台显示分别保存组件可见性及边界。
   TArray<FObjectKey> maQueuedResidentComponents;
   TSet<FObjectKey> msetQueuedVisibleComponents;

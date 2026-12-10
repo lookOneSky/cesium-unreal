@@ -3,6 +3,7 @@
 #pragma region das
 #include "CesiumGaussianSplatDepthBatch.h"
 #include "CesiumGaussianSplatCompletion.h"
+#include "CesiumGaussianSplatCulling.h"
 #include "CesiumGaussianSplatDataInterface.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"
@@ -42,6 +43,7 @@ void FCesiumGaussianSplatDepthBatch::PublishPresented(const FSceneInterface* pSc
     }
     pSnapshot->mpOwner = pProxy;
     pSnapshot->mpCompletion = pProxy->mpCompletion;
+    pSnapshot->mpSelection = pProxy->mpPresentedSelection;
     pSnapshot->mLocalToWorld = mLocalToWorld;
     pSnapshot->mWorldToLocal = mLocalToWorld.Inverse();
     pSnapshot->msBounds = sBounds;
@@ -80,11 +82,40 @@ void FCesiumGaussianSplatDepthBatch::RemoveProxy_RenderThread(const FNiagaraData
   }
 }
 
+void FCesiumGaussianSplatDepthBatch::UpdateSelection_RenderThread(const FNiagaraDataInterfaceProxyCesiumGaussianSplats* pProxy, const TSharedPtr<FCesiumGaussianSplatSelection, ESPMode::ThreadSafe>& pSelection)
+{
+  check(IsInRenderingThread());
+  if (!pProxy)
+  {
+    return;
+  }
+  for (auto& sEntry : GPresentedSplatDepth)
+  {
+    const auto& pPrevious = sEntry.Value;
+    if (pPrevious->mpOwner != pProxy)
+    {
+      continue;
+    }
+    if (pSelection && (pPrevious->mnInstanceId != pSelection->mnSystemInstanceId ||
+        pPrevious->mnSplatCount != pSelection->mnSplatCount ||
+        (pPrevious->mpSelection && pPrevious->mpSelection->mnEngineTickCount > pSelection->mnEngineTickCount)))
+    {
+      continue;
+    }
+    // 已加入 RDG 的拾取 Pass 继续持有旧快照，避免新模拟覆盖其选择。
+    auto pSnapshot = MakeShared<FCesiumGaussianSplatDepthSnapshot, ESPMode::ThreadSafe>(*pPrevious);
+    pSnapshot->mpSelection = pSelection;
+    sEntry.Value = MoveTemp(pSnapshot);
+  }
+}
+
 TSharedPtr<const FCesiumGaussianSplatDepthSnapshot, ESPMode::ThreadSafe> FCesiumGaussianSplatDepthBatch::GetPresented_RenderThread(const FSceneInterface* pScene)
 {
   check(IsInRenderingThread());
   const auto* ppSnapshot = GPresentedSplatDepth.Find(pScene);
-  if (!ppSnapshot || !(*ppSnapshot)->mpCompletion->IsCompleted())
+  if (!ppSnapshot || !(*ppSnapshot)->mpCompletion->IsCompleted() || !(*ppSnapshot)->mpSelection ||
+      (*ppSnapshot)->mpSelection->mnSystemInstanceId != (*ppSnapshot)->mnInstanceId ||
+      (*ppSnapshot)->mpSelection->mnSplatCount != (*ppSnapshot)->mnSplatCount)
   {
     return nullptr;
   }
