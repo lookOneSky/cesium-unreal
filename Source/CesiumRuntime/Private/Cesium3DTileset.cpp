@@ -19,6 +19,7 @@
 #pragma region das
 #include "CesiumGaussianSplatSubsystem.h"
 #include "CesiumGltfVoxelComponent.h"
+#include "FDasUtilsTilesDistanceCull.h"
 #include <algorithm>
 #pragma endregion
 #include "CesiumGltfPointsSceneProxyUpdater.h"
@@ -86,8 +87,6 @@ THIRD_PARTY_INCLUDES_END
 FCesium3DTilesetLoadFailure OnCesium3DTilesetLoadFailure{};
 
 #pragma region das
-// 由外部模块在游戏线程注册，供高斯提交和替代资源检查共用。
-static ACesium3DTileset::FGaussianSplatTileSubmitFilter GGaussianSplatTileSubmitFilter = nullptr;
 #pragma endregion
 
 #if WITH_EDITOR
@@ -2566,15 +2565,10 @@ uint64 ACesium3DTileset::GetGaussianSplatContentGeneration() const
   return this->mnGaussianSplatContentGeneration;
 }
 
-void ACesium3DTileset::SetGaussianSplatTileSubmitFilter(FGaussianSplatTileSubmitFilter pFilter)
-{
-  check(IsInGameThread());
-  GGaussianSplatTileSubmitFilter = pFilter;
-}
-
 bool ACesium3DTileset::ShouldSubmitGaussianSplatTile(const Cesium3DTilesSelection::Tile& Tile) const
 {
-  return !GGaussianSplatTileSubmitFilter || GGaussianSplatTileSubmitFilter(Tile, this->maTilesetViews);
+  // 提交队列与替代资源检查共用同一套瓦块距离过滤。
+  return FDasUtilsTilesDistanceCull::ShouldSubmitGaussianSplatTile(Tile, this->maTilesetViews);
 }
 #pragma endregion
 

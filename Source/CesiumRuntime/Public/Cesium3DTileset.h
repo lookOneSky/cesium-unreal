@@ -1297,10 +1297,7 @@ public:
   // 获取高斯缓存对应的内容代次。
   uint64 GetGaussianSplatContentGeneration() const;
 
-  // 游戏线程的 Niagara 提交回调收到当前瓦块和最近一次遍历的视图，返回 false 时跳过提交。
-  using FGaussianSplatTileSubmitFilter = bool (*)(const Cesium3DTilesSelection::Tile&, const std::vector<Cesium3DTilesSelection::ViewState>&);
-  // 传入 nullptr 时恢复默认提交行为。
-  static void SetGaussianSplatTileSubmitFilter(FGaussianSplatTileSubmitFilter pFilter);
+  // 使用最近一次遍历的视图进行 CPU 距离过滤，返回 false 时跳过高斯瓦块提交。
   bool ShouldSubmitGaussianSplatTile(const Cesium3DTilesSelection::Tile& Tile) const;
 
   // 获取相机，保留派生类的相机收集逻辑。
