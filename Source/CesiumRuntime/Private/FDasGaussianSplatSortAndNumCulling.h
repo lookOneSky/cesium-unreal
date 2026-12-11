@@ -26,7 +26,7 @@ struct FCesiumGaussianSplatSelection
 };
 
 // 在 Niagara 写粒子属性之前确定本帧可见点及渲染预算。
-class FCesiumGaussianSplatCulling
+class FDasGaussianSplatSortAndNumCulling
 {
 public:
   static int32 GetSimulationSlotCount(int32 iSplatCount);

@@ -2,8 +2,8 @@
 
 #pragma region das
 #include "CesiumGaussianSplatDepthBatch.h"
-#include "CesiumGaussianSplatCompletion.h"
-#include "CesiumGaussianSplatCulling.h"
+#include "FDasGaussianSplatCompletionExam.h"
+#include "FDasGaussianSplatSortAndNumCulling.h"
 #include "CesiumGaussianSplatDataInterface.h"
 #include "RenderingThread.h"
 #include "RHICommandList.h"

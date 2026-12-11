@@ -19,7 +19,7 @@
 class UCesiumGaussianSplatSubsystem;
 #pragma region das
 class UCesiumGltfGaussianSplatComponent;
-class FCesiumGaussianSplatCompletion;
+class FDasGaussianSplatCompletionExam;
 struct FCesiumGaussianSplatSelection;
 struct FCesiumGltfGaussianSplatData;
 
@@ -71,7 +71,7 @@ struct FNiagaraDataInterfaceProxyCesiumGaussianSplats
 #pragma region das
   TSharedPtr<FCesiumSplatDispatchConfirmation, ESPMode::ThreadSafe> DispatchConfirmation;
   // 每个批次的完整性检测由独立共享对象管理。
-  TSharedPtr<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe> mpCompletion;
+  TSharedPtr<FDasGaussianSplatCompletionExam, ESPMode::ThreadSafe> mpCompletion;
   // 批次的模拟槽位数，原始输入仍保留完整索引。
   int32 mnSimulationSlotCount = 0;
   // 排序使用独立源点排列。
@@ -88,7 +88,7 @@ struct FNDICesiumGaussianSplats_InstanceData {
   std::optional<FRenderCommandFence> UploadFence;
   // 绑定确认检查当前批次是否已被使用，完整性检测再核验 GPU 的最终输出。
   TSharedPtr<FCesiumSplatDispatchConfirmation, ESPMode::ThreadSafe> DispatchConfirmation;
-  TSharedPtr<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe> mpCompletion;
+  TSharedPtr<FDasGaussianSplatCompletionExam, ESPMode::ThreadSafe> mpCompletion;
 #pragma endregion
 };
 

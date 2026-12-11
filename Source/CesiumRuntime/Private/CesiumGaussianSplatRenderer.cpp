@@ -3,7 +3,7 @@
 #pragma region das
 #include "CesiumGaussianSplatRenderer.h"
 
-#include "CesiumGaussianSplatCulling.h"
+#include "FDasGaussianSplatSortAndNumCulling.h"
 #include "CesiumGaussianSplatDataInterface.h"
 #include "CesiumGltfGaussianSplatComponent.h"
 #include "CesiumRuntime.h"
@@ -28,7 +28,7 @@ void FCesiumGaussianSplatRenderer::Tick(UWorld* pWorld, TConstArrayView<const UC
   {
     this->RequestRefresh();
   }
-  const int32 iSimulationSlotCount = FCesiumGaussianSplatCulling::GetSimulationSlotCount(sFrame.mnResidentSplatCount);
+  const int32 iSimulationSlotCount = FDasGaussianSplatSortAndNumCulling::GetSimulationSlotCount(sFrame.mnResidentSplatCount);
   this->updateSubmissionRequest(sFrame, iSimulationSlotCount);
   const uint64 nRequestVersion = this->mnRefreshVersion;
   EUpdateRequest eRequest = EUpdateRequest::None;

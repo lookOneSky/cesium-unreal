@@ -3,7 +3,7 @@
 #pragma region das
 #include "CesiumGaussianSplatDepthRenderer.h"
 #include "CesiumGaussianSplatDepthBatch.h"
-#include "CesiumGaussianSplatCulling.h"
+#include "FDasGaussianSplatSortAndNumCulling.h"
 #include "CommonRenderResources.h"
 #include "DataDrivenShaderPlatformInfo.h"
 #include "GlobalShader.h"

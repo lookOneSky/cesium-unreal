@@ -1,7 +1,7 @@
 // Copyright 2020-2026 CesiumGS, Inc. and Contributors
 
 #pragma region das
-#include "CesiumGaussianSplatCompletion.h"
+#include "FDasGaussianSplatCompletionExam.h"
 #include "CesiumGaussianSplatDataInterface.h"
 #if __has_include("HLSLTypeAliases.h")
 #include "HLSLTypeAliases.h"
@@ -59,12 +59,12 @@ void FCesiumSplatReadbackAccess::SetCopyAccess(FRHICommandList& RHICmdList, bool
 #endif
 }
 
-FCesiumGaussianSplatCompletion::FCesiumGaussianSplatCompletion(int32 iExpectedCount, const TSharedPtr<FCesiumSplatDispatchConfirmation, ESPMode::ThreadSafe>& pConfirmation)
+FDasGaussianSplatCompletionExam::FDasGaussianSplatCompletionExam(int32 iExpectedCount, const TSharedPtr<FCesiumSplatDispatchConfirmation, ESPMode::ThreadSafe>& pConfirmation)
     : mpDispatchConfirmation(pConfirmation), mnExpectedSplatCount(iExpectedCount)
 {
 }
 
-void FCesiumGaussianSplatCompletion::PrepareCompletionCheck(uint64 nSystemInstanceId, int32 nFirstTick)
+void FDasGaussianSplatCompletionExam::PrepareCompletionCheck(uint64 nSystemInstanceId, int32 nFirstTick)
 {
   // 切换检测目标时更新版本，拒绝旧回读；空批次无需等待 GPU 模拟。
   this->mpDispatchConfirmation->SystemInstanceId = nSystemInstanceId;
@@ -74,18 +74,18 @@ void FCesiumGaussianSplatCompletion::PrepareCompletionCheck(uint64 nSystemInstan
   this->mbCompleted.Store(this->mnExpectedSplatCount == 0);
 }
 
-void FCesiumGaussianSplatCompletion::Invalidate()
+void FDasGaussianSplatCompletionExam::Invalidate()
 {
   this->mbValid.Store(false);
 }
 
-bool FCesiumGaussianSplatCompletion::IsCompleted() const
+bool FDasGaussianSplatCompletionExam::IsCompleted() const
 {
   return this->mbValid.Load() && this->mbCompleted.Load();
 }
 
 #if WITH_EDITORONLY_DATA
-bool FCesiumGaussianSplatCompletion::AppendCompileHash(FNiagaraCompileHashVisitor* pVisitor)
+bool FDasGaussianSplatCompletionExam::AppendCompileHash(FNiagaraCompileHashVisitor* pVisitor)
 {
   bool bSuccess = pVisitor->UpdateShaderFile(TEXT("/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatCompute.usf"));
   bSuccess &= pVisitor->UpdateShaderFile(TEXT("/Plugin/CesiumForUnreal/Private/CesiumGaussianSplatProjection.ush"));
@@ -94,7 +94,7 @@ bool FCesiumGaussianSplatCompletion::AppendCompileHash(FNiagaraCompileHashVisito
 }
 #endif
 
-void FCesiumGaussianSplatCompletion::BindShaderParameters(const FNiagaraDataInterfaceSetShaderParametersContext& Context, FGaussianSplatShaderParams& Params, const TSharedPtr<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe>& pCompletion)
+void FDasGaussianSplatCompletionExam::BindShaderParameters(const FNiagaraDataInterfaceSetShaderParametersContext& Context, FGaussianSplatShaderParams& Params, const TSharedPtr<FDasGaussianSplatCompletionExam, ESPMode::ThreadSafe>& pCompletion)
 {
   // 由 UCesiumGaussianSplatDataInterface::SetShaderParameters 调用；匹配实例、起始 Tick 和数量后，
   // 只为同时标记为首/末及渲染输出的阶段启用检测。
@@ -134,7 +134,7 @@ void FCesiumGaussianSplatCompletion::BindShaderParameters(const FNiagaraDataInte
   Params.CoverageEnabled = 1;
 }
 
-void FCesiumGaussianSplatCompletion::CheckReadback(TConstArrayView<TPair<void*, uint32>> aBuffers, uint64 nOutputVersion)
+void FDasGaussianSplatCompletionExam::CheckReadback(TConstArrayView<TPair<void*, uint32>> aBuffers, uint64 nOutputVersion)
 {
   // GPU fence 就绪后由 Niagara 回读管理器回调；先核对批次有效性、版本、回读大小和最终粒子数。
   this->mbReadbackPending = false;
@@ -164,7 +164,7 @@ void FCesiumGaussianSplatCompletion::CheckReadback(TConstArrayView<TPair<void*, 
   this->mbCompleted.Store(true);
 }
 
-void FCesiumGaussianSplatCompletion::PostStage(const FNDIGpuComputePostStageContext& Context)
+void FDasGaussianSplatCompletionExam::PostStage(const FNDIGpuComputePostStageContext& Context)
 {
   // 由 FNiagaraDataInterfaceProxyCesiumGaussianSplats::PostStage 转发。
   // 这里只向 RDG 排入回读，实际完成由 CheckReadback 确认。

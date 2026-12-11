@@ -7,7 +7,7 @@
 #include "PrimitiveComponentId.h"
 #include "RHIResources.h"
 
-class FCesiumGaussianSplatCompletion;
+class FDasGaussianSplatCompletionExam;
 class FCesiumGaussianSplatDepthRenderer;
 class FSceneInterface;
 struct FCesiumGaussianSplatSelection;
@@ -17,7 +17,7 @@ struct FNiagaraDataInterfaceProxyCesiumGaussianSplats;
 struct FCesiumGaussianSplatDepthSnapshot
 {
   const FNiagaraDataInterfaceProxyCesiumGaussianSplats* mpOwner = nullptr;
-  TSharedPtr<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe> mpCompletion;
+  TSharedPtr<FDasGaussianSplatCompletionExam, ESPMode::ThreadSafe> mpCompletion;
   // 与颜色输出同一模拟帧的预算选择，独立持有 GPU 缓冲区。
   TSharedPtr<FCesiumGaussianSplatSelection, ESPMode::ThreadSafe> mpSelection;
   FBufferRHIRef maBuffers[6];

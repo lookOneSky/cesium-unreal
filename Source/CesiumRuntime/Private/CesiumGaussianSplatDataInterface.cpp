@@ -3,8 +3,8 @@
 #include "CesiumGaussianSplatDataInterface.h"
 
 #pragma region das
-#include "CesiumGaussianSplatCompletion.h"
-#include "CesiumGaussianSplatCulling.h"
+#include "FDasGaussianSplatCompletionExam.h"
+#include "FDasGaussianSplatSortAndNumCulling.h"
 #include "CesiumGaussianSplatDepthBatch.h"
 #pragma endregion
 #include "CesiumGltfGaussianSplatComponent.h"
@@ -519,7 +519,7 @@ bool UCesiumGaussianSplatDataInterface::AppendCompileHash(FNiagaraCompileHashVis
     bool bSuccess = UNiagaraDataInterface::AppendCompileHash(InVisitor);
     bSuccess &= InVisitor->UpdateShaderParameters<FGaussianSplatShaderParams>();
     // 检测模板变更时同步失效 Niagara GPU 编译缓存。
-    bSuccess &= FCesiumGaussianSplatCompletion::AppendCompileHash(InVisitor);
+    bSuccess &= FDasGaussianSplatCompletionExam::AppendCompileHash(InVisitor);
     return bSuccess;
 #pragma endregion
 }
@@ -579,7 +579,7 @@ void UCesiumGaussianSplatDataInterface::SetShaderParameters(const FNiagaraDataIn
     Params->SplatBufferCount = DIProxy.TileIndicesBuffer.NumBytes / sizeof(uint32);
     Params->SimulationSlotCount = DIProxy.mnSimulationSlotCount;
     // 显式 RDG SRV 将预算写入与 Niagara 读取关联，未准备好时保持隐藏。
-    DIProxy.mpSelection = FCesiumGaussianSplatCulling::BuildSelection(
+    DIProxy.mpSelection = FDasGaussianSplatSortAndNumCulling::BuildSelection(
         Context, DIProxy, Params->SelectedMask, Params->ProjectedSprites, Params->SelectedIndices, Params->SelectionCount);
     Params->SelectionReady = DIProxy.mpSelection ? 1 : 0;
     if (Params->SelectionReady == 0)
@@ -615,7 +615,7 @@ void UCesiumGaussianSplatDataInterface::SetShaderParameters(const FNiagaraDataIn
     // 为符合实例、Tick 和阶段条件的本次模拟准备 Coverage UAV，记录各合法点索引是否被处理。
     if (Params->SelectionReady != 0)
     {
-        FCesiumGaussianSplatCompletion::BindShaderParameters(Context, *Params, DIProxy.mpCompletion);
+        FDasGaussianSplatCompletionExam::BindShaderParameters(Context, *Params, DIProxy.mpCompletion);
     }
     else
     {
@@ -760,7 +760,7 @@ bool UCesiumGaussianSplatDataInterface::UploadDataToGPU(
     }
     pData->DispatchConfirmation = MakeShared<FCesiumSplatDispatchConfirmation, ESPMode::ThreadSafe>();
     pData->mpCompletion =
-        MakeShared<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe>(iSimulationSlotCount, pData->DispatchConfirmation);
+        MakeShared<FDasGaussianSplatCompletionExam, ESPMode::ThreadSafe>(iSimulationSlotCount, pData->DispatchConfirmation);
     // 同一渲染命令切换瓦块索引与变换，未暂停的 Niagara 不会读到两代数据的组合。
     ENQUEUE_RENDER_COMMAND(FUpdateCesiumGaussianSplatBatch)
     (

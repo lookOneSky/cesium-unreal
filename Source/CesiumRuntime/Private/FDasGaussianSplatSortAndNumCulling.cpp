@@ -1,7 +1,7 @@
 // Copyright 2020-2026 CesiumGS, Inc. and Contributors
 
 #pragma region das
-#include "CesiumGaussianSplatCulling.h"
+#include "FDasGaussianSplatSortAndNumCulling.h"
 #include "CesiumGaussianSplatCullingCS.h"
 #include "CesiumGaussianSplatDataInterface.h"
 #include "CesiumRuntime.h"
@@ -36,13 +36,13 @@ BEGIN_SHADER_PARAMETER_STRUCT(FCesiumGaussianSplatSortPassParameters, )
   RDG_BUFFER_ACCESS(Values1, ERHIAccess::UAVCompute)
 END_SHADER_PARAMETER_STRUCT()
 
-int32 FCesiumGaussianSplatCulling::GetSimulationSlotCount(int32 iSplatCount)
+int32 FDasGaussianSplatSortAndNumCulling::GetSimulationSlotCount(int32 iSplatCount)
 {
   const int32 iBudget = CVarGaussianSplatMaxDrawSplats.GetValueOnGameThread();
   return iBudget > 0 ? FMath::Clamp(iSplatCount, 0, iBudget) : FMath::Max(iSplatCount, 0);
 }
 
-TSharedPtr<FCesiumGaussianSplatSelection, ESPMode::ThreadSafe> FCesiumGaussianSplatCulling::BuildSelection(const FNiagaraDataInterfaceSetShaderParametersContext& Context, const FNiagaraDataInterfaceProxyCesiumGaussianSplats& Proxy, FRDGBufferSRVRef& OutSelectedMask, FRDGBufferSRVRef& OutProjectedSprites, FRDGBufferSRVRef& OutSelectedIndices, FRDGBufferSRVRef& OutSelectionCount)
+TSharedPtr<FCesiumGaussianSplatSelection, ESPMode::ThreadSafe> FDasGaussianSplatSortAndNumCulling::BuildSelection(const FNiagaraDataInterfaceSetShaderParametersContext& Context, const FNiagaraDataInterfaceProxyCesiumGaussianSplats& Proxy, FRDGBufferSRVRef& OutSelectedMask, FRDGBufferSRVRef& OutProjectedSprites, FRDGBufferSRVRef& OutSelectedIndices, FRDGBufferSRVRef& OutSelectionCount)
 {
   OutSelectedMask = nullptr;
   OutProjectedSprites = nullptr;
@@ -251,7 +251,7 @@ TSharedPtr<FCesiumGaussianSplatSelection, ESPMode::ThreadSafe> FCesiumGaussianSp
   return pSelection;
 }
 
-void FCesiumGaussianSplatCulling::QueueDebugReadback(const FNiagaraDataInterfaceSetShaderParametersContext& Context, FRDGBufferRef pDrawArgs, uint32 nSplatCount, uint32 nMaxSelectedCount)
+void FDasGaussianSplatSortAndNumCulling::QueueDebugReadback(const FNiagaraDataInterfaceSetShaderParametersContext& Context, FRDGBufferRef pDrawArgs, uint32 nSplatCount, uint32 nMaxSelectedCount)
 {
   if (CVarGaussianSplatDebugSelection.GetValueOnRenderThread() == 0)
   {

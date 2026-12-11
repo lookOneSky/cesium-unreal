@@ -11,14 +11,14 @@ class FGaussianSplatShaderParams;
 struct FNiagaraCompileHashVisitor;
 
 // 每批独立持有 GPU 完整性检测，原 DI 只负责转发生命周期和回调。
-class FCesiumGaussianSplatCompletion : public TSharedFromThis<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe>
+class FDasGaussianSplatCompletionExam : public TSharedFromThis<FDasGaussianSplatCompletionExam, ESPMode::ThreadSafe>
 {
 public:
   // 保存本批次的预期高斯点数和调度确认对象。
-  FCesiumGaussianSplatCompletion(int32 iExpectedCount, const TSharedPtr<FCesiumSplatDispatchConfirmation, ESPMode::ThreadSafe>& pConfirmation);
+  FDasGaussianSplatCompletionExam(int32 iExpectedCount, const TSharedPtr<FCesiumSplatDispatchConfirmation, ESPMode::ThreadSafe>& pConfirmation);
 
   // 满足实例、起始 Tick 和模拟阶段条件时，创建、清零并绑定本次模拟的索引覆盖位图。
-  static void BindShaderParameters(const FNiagaraDataInterfaceSetShaderParametersContext& Context, FGaussianSplatShaderParams& Params, const TSharedPtr<FCesiumGaussianSplatCompletion, ESPMode::ThreadSafe>& pCompletion);
+  static void BindShaderParameters(const FNiagaraDataInterfaceSetShaderParametersContext& Context, FGaussianSplatShaderParams& Params, const TSharedPtr<FDasGaussianSplatCompletionExam, ESPMode::ThreadSafe>& pCompletion);
 
   // 在最终模拟阶段后提交覆盖位图和 GPU 粒子数的异步回读，由回调核验是否完成。
   void PostStage(const FNDIGpuComputePostStageContext& Context);
