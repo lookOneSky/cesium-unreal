@@ -51,7 +51,7 @@ class FDasTilesQueueGaussianSplat
 {
 public:
   // 采集本帧需求并生成待提交快照，返回是否需要刷新批次。
-  bool Update(UWorld* pWorld, TConstArrayView<const UCesiumGltfGaussianSplatComponent*> Components, bool bBatchInFlight, FCesiumGaussianSplatFrame& Frame);
+  bool UpdateTilesToFrame(UWorld* pWorld, TConstArrayView<const UCesiumGltfGaussianSplatComponent*> Components, bool bBatchInFlight, FCesiumGaussianSplatFrame& Frame);
   // 提交和呈现分别固定快照、推进等待项。
   void OnBatchSubmitted(const FCesiumGaussianSplatFrame& Frame);
   void OnBatchPresented();
@@ -62,7 +62,7 @@ public:
   void ResetObservedTiles();
   void Reset();
   // 旧内容代次的完成批次不得恢复画面。
-  bool IsQueuedBatchCurrent(UWorld* pWorld) const;
+  bool IsQueuedBatchNotDeatoryCurrent(UWorld* pWorld) const;
 
 private:
   void collectFrame(UWorld* pWorld, TConstArrayView<const UCesiumGltfGaussianSplatComponent*> Components, FCesiumGaussianSplatFrame& Frame) const;
@@ -86,7 +86,7 @@ private:
   TOptional<FCesiumGaussianSplatTileRequest> moptActiveTile;
   uint64 mnNextSequence = 1;
 
-  // CPU 队列产生的刷新请求由下一次 Update 交给渲染器。
+  // CPU 队列产生的刷新请求由下一次 UpdateTilesToFrame 交给渲染器。
   bool mbRefreshRequested = false;
 };
 #pragma endregion

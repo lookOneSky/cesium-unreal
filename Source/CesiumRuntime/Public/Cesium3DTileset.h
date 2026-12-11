@@ -1692,6 +1692,10 @@ public:
 
 #pragma region das
 private:
+  void LogLod0GaussianLoadTime();
+
+  // 每次瓦块集加载仅记录一次 LOD0 高斯加载耗时。
+  bool mbLoggedLod0GaussianLoadTime = false;
   // 瓦块集销毁或重建时使旧高斯缓存失效。
   uint64 mnGaussianSplatContentGeneration = 0;
   // 遍历与 Niagara 提交筛选共用的原生相机视图。

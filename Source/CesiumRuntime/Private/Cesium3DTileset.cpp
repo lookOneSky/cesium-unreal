@@ -1015,6 +1015,10 @@ void ACesium3DTileset::UpdateLoadStatus() {
   float lastLoadProgress = this->LoadProgress;
   this->LoadProgress = 100;
 
+#pragma region das
+  this->LogLod0GaussianLoadTime();
+#pragma endregion
+
   // Only broadcast the update when we first hit 100%, not everytime
   if (lastLoadProgress != LoadProgress) {
     TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::BroadcastOnTilesetLoaded)
@@ -1177,6 +1181,7 @@ void ACesium3DTileset::LoadTileset() {
   Cesium3DTilesSelection::TilesetOptions options;
 #pragma region das
   options.loadOnlyLod0 = this->ShouldLoadOnlyLod0();
+  this->mbLoggedLod0GaussianLoadTime = false;
 #pragma endregion
 
   options.ellipsoid = pNativeEllipsoid;
@@ -2133,6 +2138,49 @@ void applyActorCollisionSettings(
   }
 }
 } // namespace
+
+#pragma region das
+void ACesium3DTileset::LogLod0GaussianLoadTime()
+{
+  if (this->mbLoggedLod0GaussianLoadTime || !this->_pTileset->getOptions().loadOnlyLod0)
+  {
+    return;
+  }
+
+  // 进度为 100% 时选择结果也可能为空，仅在当前视图有高斯数据时记录。
+  const auto& tiles = this->_pTileset->getDefaultViewGroup().getViewUpdateResult().tilesToRenderThisFrame;
+  int32 nGaussianTiles = 0;
+  int64 nSplats = 0;
+  forEachRenderableTile(tiles, [&nGaussianTiles, &nSplats](const auto&, const UCesiumGltfComponent* pGltf)
+  {
+    const int64 nPreviousSplats = nSplats;
+    for (const USceneComponent* pChild : pGltf->GetAttachChildren())
+    {
+      if (const auto* pSplat = Cast<UCesiumGltfGaussianSplatComponent>(pChild))
+      {
+        const auto& pData = pSplat->GetSplatData();
+        if (pData)
+        {
+          nSplats += pData->NumSplats;
+        }
+      }
+    }
+    if (nSplats > nPreviousSplats)
+    {
+      ++nGaussianTiles;
+    }
+  });
+
+  if (nSplats > 0)
+  {
+    this->mbLoggedLod0GaussianLoadTime = true;
+    const double fElapsedMs = std::chrono::duration<double, std::milli>(
+        std::chrono::high_resolution_clock::now() - this->_startTime).count();
+    UE_LOG(LogCesium, Log, TEXT("%s: LOD0 Gaussian load complete in %.2f ms (tiles=%d, splats=%lld)"),
+        *this->GetName(), fElapsedMs, nGaussianTiles, nSplats);
+  }
+}
+#pragma endregion
 
 void ACesium3DTileset::updateTilesetOptionsFromProperties() {
   Cesium3DTilesSelection::TilesetOptions& options =

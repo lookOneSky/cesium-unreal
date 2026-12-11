@@ -159,7 +159,7 @@ void FCesiumGaussianSplatCompletion::CheckReadback(TConstArrayView<TPair<void*, 
     }
   }
   // 全部有效索引均已覆盖，才发布完成状态；游戏线程经 HasCompletedCurrentBatch 查询。
-  // FCesiumGaussianSplatRenderer::isBackgroundReadyForPresentation 再结合实例、Tick、场景代理和 PSO 状态，
+  // FDasBuffersfGaussianSplat::isBackgroundReadyForPresentation 再结合实例、Tick、场景代理和 PSO 状态，
   // 决定前后台 Niagara Component 的显示交接。
   this->mbCompleted.Store(true);
 }

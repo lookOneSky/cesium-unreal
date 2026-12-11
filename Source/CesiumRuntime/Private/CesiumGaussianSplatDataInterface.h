@@ -172,7 +172,7 @@ public:
   // 查询是否需要完整重传高斯点属性，而非仅更新瓦块变换与可见性。
   bool AreSplatsDirty() const { return this->_splatsDirty; }
   // 按快照顺序提交本批输入，保留仅可见性更新所需的稳定槽位。
-  bool QueueUpdateForWorld(UWorld* pWorld, const TArray<FCesiumGaussianSplatRenderData>& aRenderData, int32 iSplatCount, int32 iSimulationSlotCount);
+  bool UploadDataToGPU(UWorld* pWorld, const TArray<FCesiumGaussianSplatRenderData>& aRenderData, int32 iSplatCount, int32 iSimulationSlotCount);
   // 指定允许确认本批输出的 Niagara 实例及最早模拟帧。
   void RequestCompletionCheck(UWorld* pWorld, uint64 nSystemInstanceId, int32 nFirstTick);
   // 查询目标实例是否已在允许的模拟帧中绑定本批输入。

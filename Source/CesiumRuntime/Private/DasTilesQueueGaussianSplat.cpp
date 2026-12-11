@@ -10,7 +10,7 @@
 #include <Cesium3DTilesSelection/Tile.h>
 #include <Cesium3DTilesSelection/Tileset.h>
 
-bool FDasTilesQueueGaussianSplat::Update(UWorld* pWorld, TConstArrayView<const UCesiumGltfGaussianSplatComponent*> Components, bool bBatchInFlight, FCesiumGaussianSplatFrame& Frame)
+bool FDasTilesQueueGaussianSplat::UpdateTilesToFrame(UWorld* pWorld, TConstArrayView<const UCesiumGltfGaussianSplatComponent*> Components, bool bBatchInFlight, FCesiumGaussianSplatFrame& Frame)
 {
   // 刷新标记也包含上次批次呈现后补排产生的新需求。
   this->collectFrame(pWorld, Components, Frame);
@@ -24,7 +24,7 @@ bool FDasTilesQueueGaussianSplat::Update(UWorld* pWorld, TConstArrayView<const U
 void FDasTilesQueueGaussianSplat::OnBatchSubmitted(const FCesiumGaussianSplatFrame& Frame)
 {
   // 提交后才移出等待队列，初始化期间的新粗层仍可截断旧任务。
-  // Renderer 随后会移走部分字段，此处先按值保存完整筛选快照。
+  // 上传成功后冻结完整快照，供等待 GPU 和确认呈现时使用。
   this->msQueuedFrame = Frame;
   const int32 nRequestIndex = this->maPendingTiles.IndexOfByPredicate(
       [&Frame](const FCesiumGaussianSplatTileRequest& sTile) { return sTile.mnSequence == Frame.mnRequestSequence; });
@@ -411,7 +411,7 @@ void FDasTilesQueueGaussianSplat::OnBatchPresented()
   this->moptActiveTile.Reset();
 }
 
-bool FDasTilesQueueGaussianSplat::IsQueuedBatchCurrent(UWorld* pWorld) const
+bool FDasTilesQueueGaussianSplat::IsQueuedBatchNotDeatoryCurrent(UWorld* pWorld) const
 {
   for (const FCesiumGaussianSplatTileRequest& sTile : this->msQueuedFrame.maTiles)
   {
