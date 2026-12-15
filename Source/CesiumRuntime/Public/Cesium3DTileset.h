@@ -1098,7 +1098,12 @@ public:
   FString GetUrl() const { return Url; }
 
   UFUNCTION(BlueprintSetter, Category = "Cesium")
-  void SetUrl(const FString& InUrl);
+#pragma region das
+  virtual void SetUrl(const FString& InUrl);
+
+  // Apply the URL using the original Cesium setter behavior.
+  void SetUrlCesium(const FString& InUrl);
+#pragma endregion
 
   UFUNCTION(BlueprintGetter, Category = "Cesium")
   TMap<FString, FString> GetRequestHeaders() const { return RequestHeaders; }

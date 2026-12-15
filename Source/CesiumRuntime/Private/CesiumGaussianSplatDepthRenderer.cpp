@@ -17,6 +17,7 @@
 #include "SceneInterface.h"
 #include "SceneView.h"
 #include "ShaderParameterStruct.h"
+#include "StereoRendering.h"
 
 class FCesiumGaussianSplatDepthVS : public FGlobalShader
 {
@@ -91,8 +92,9 @@ END_SHADER_PARAMETER_STRUCT()
 void FCesiumGaussianSplatDepthRenderer::AddPass(FRDGBuilder& GraphBuilder, const FSceneView& View, FRDGTextureRef DepthTarget, float AlphaThreshold)
 {
   check(IsInRenderingThread());
+  // 单视图与主眼共用拾取深度，副眼不重复提交。
   if (!DepthTarget || !View.Family || !View.ViewUniformBuffer.IsValid() || !View.IsPerspectiveProjection() ||
-      View.StereoPass != EStereoscopicPass::eSSP_FULL || DepthTarget->Desc.NumSamples != 1 ||
+      !IStereoRendering::IsAPrimaryView(View) || DepthTarget->Desc.NumSamples != 1 ||
       DepthTarget->Desc.Dimension != ETextureDimension::Texture2D ||
       DepthTarget->Desc.ArraySize != 1 || !EnumHasAnyFlags(DepthTarget->Desc.Flags, TexCreate_DepthStencilTargetable) ||
       !View.Family->EngineShowFlags.Particles || !View.Family->EngineShowFlags.Niagara ||

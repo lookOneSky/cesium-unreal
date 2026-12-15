@@ -466,7 +466,13 @@ void ACesium3DTileset::SetRequestHeaders(
   }
 }
 
+#pragma region das
 void ACesium3DTileset::SetUrl(const FString& InUrl) {
+  this->SetUrlCesium(InUrl);
+}
+
+void ACesium3DTileset::SetUrlCesium(const FString& InUrl) {
+#pragma endregion
   if (InUrl != this->Url) {
     if (this->TilesetSource == ETilesetSource::FromUrl) {
       this->DestroyTileset();
