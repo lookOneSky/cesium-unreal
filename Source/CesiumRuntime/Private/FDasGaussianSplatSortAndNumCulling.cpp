@@ -18,7 +18,7 @@
 
 static TAutoConsoleVariable<int32> CVarGaussianSplatMaxDrawSplats(
     TEXT("Cesium.GaussianSplat.MaxDrawSplats"),
-    200000,
+    45000, // 默认最多绘制45000个高斯点。
     TEXT("Maximum visible Gaussian splats shared by both eyes, with the closest splats selected first. Slot capacity is set when a batch is uploaded. <= 0 disables the budget for subsequent uploads."),
     ECVF_RenderThreadSafe);
 
