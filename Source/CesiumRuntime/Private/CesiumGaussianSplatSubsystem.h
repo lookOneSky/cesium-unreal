@@ -5,7 +5,7 @@
 #include "CoreMinimal.h"
 #include "UObject/Interface.h"
 #pragma region das
-#include "CesiumGaussianSplatRenderer.h"
+#include "DasGaussian/CesiumGaussianSplatRenderer.h"
 #pragma endregion
 
 #include "NiagaraComponent.h"

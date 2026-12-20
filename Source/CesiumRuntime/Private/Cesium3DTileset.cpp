@@ -19,7 +19,7 @@
 #pragma region das
 #include "CesiumGaussianSplatSubsystem.h"
 #include "CesiumGltfVoxelComponent.h"
-#include "FDasUtilsTilesDistanceCull.h"
+#include "DasGaussian/FDasUtilsTilesDistanceCull.h"
 #include <algorithm>
 #pragma endregion
 #include "CesiumGltfPointsSceneProxyUpdater.h"

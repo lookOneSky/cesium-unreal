@@ -3,9 +3,9 @@
 #include "CesiumGaussianSplatDataInterface.h"
 
 #pragma region das
-#include "FDasGaussianSplatCompletionExam.h"
-#include "FDasGaussianSplatSortAndNumCulling.h"
-#include "CesiumGaussianSplatDepthBatch.h"
+#include "DasGaussian/FDasGaussianSplatCompletionExam.h"
+#include "DasGaussian/FDasGaussianSplatSortAndNumCulling.h"
+#include "DasGaussian/CesiumGaussianSplatDepthBatch.h"
 #pragma endregion
 #include "CesiumGltfGaussianSplatComponent.h"
 #include "CesiumRuntime.h"

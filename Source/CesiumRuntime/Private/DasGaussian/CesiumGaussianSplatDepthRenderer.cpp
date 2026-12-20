@@ -1,7 +1,7 @@
 // Copyright 2020-2026 CesiumGS, Inc. and Contributors
 
 #pragma region das
-#include "CesiumGaussianSplatDepthRenderer.h"
+#include "DasGaussian/CesiumGaussianSplatDepthRenderer.h"
 #include "CesiumGaussianSplatDepthBatch.h"
 #include "FDasGaussianSplatSortAndNumCulling.h"
 #include "CommonRenderResources.h"
