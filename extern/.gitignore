@@ -5,4 +5,7 @@ build-trace
 build-vs2026
 build-vs2026-msbuild
 #pragma endregion jiangs
+# region das
+build-vs2026-143
+# endregion
 build-wasm64
