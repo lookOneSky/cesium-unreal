@@ -31,6 +31,10 @@
 	],
 	"Plugins": [
 		{
+			"Name": "DasUnreal",
+			"Enabled": true
+		},
+		{
 			"Name": "SunPosition",
 			"Enabled": true
 		},

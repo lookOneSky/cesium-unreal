@@ -9,6 +9,11 @@
 class ACesium3DTileset;
 class UCesiumRasterOverlay;
 
+#pragma region das
+class AGameModeBase;
+class FDasSceneDepthViewExtension;
+#pragma endregion
+
 namespace CesiumAsync {
 class AsyncSystem;
 class IAssetAccessor;
@@ -22,6 +27,15 @@ public:
   /** IModuleInterface implementation */
   virtual void StartupModule() override;
   virtual void ShutdownModule() override;
+
+#pragma region das
+private:
+  // 从初始化后的 GameMode 取得扩展并接入高斯拾取。
+  void HandleGameModeInitialized(AGameModeBase* pGameMode);
+
+  FDelegateHandle moGameModeInitializedHandle; // GameMode 初始化事件句柄。
+  TArray<TWeakPtr<FDasSceneDepthViewExtension, ESPMode::ThreadSafe>> maPickingDepthExtensions; // 卸载时清除各世界的回调。
+#pragma endregion
 };
 
 /**

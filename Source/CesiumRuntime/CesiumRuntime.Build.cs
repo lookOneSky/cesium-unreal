@@ -166,6 +166,12 @@ public class CesiumRuntime : ModuleRules
 
         PrivateDependencyModuleNames.Add("Chaos");
 
+#region das
+        // 高斯拾取直接接入 DasUnreal 的场景深度。
+        PrivateDependencyModuleNames.Add("DasSceneDepth");
+        PrivateDependencyModuleNames.Add("DasUnrealCore");
+#endregion
+
         if (Target.bBuildEditor == true)
         {
             PublicDependencyModuleNames.AddRange(
