@@ -1073,6 +1073,14 @@ GltfCreateProcessBase* ACesium3DTileset::CreateGltfCreateProcess(
 }
 #pragma endregion
 
+#pragma region das
+bool ACesium3DTileset::ShouldLoadTileset() const
+{
+  // Existing tilesets load immediately unless a derived class defers them.
+  return true;
+}
+#pragma endregion
+
 void ACesium3DTileset::LoadTileset() {
   TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::LoadTileset)
 
@@ -1080,6 +1088,13 @@ void ACesium3DTileset::LoadTileset() {
     // Tileset already loaded, do nothing.
     return;
   }
+
+#pragma region das
+  // Construction and BeginPlay must respect asynchronous configuration waits.
+  if (!this->ShouldLoadTileset()) {
+    return;
+  }
+#pragma endregion
 
   UWorld* pWorld = this->GetWorld();
   if (!pWorld) {
@@ -1956,6 +1971,11 @@ using FSelectionTile = Cesium3DTilesSelection::Tile;
 // 结构节点无需绘制；允许提交的高斯瓦块需在共享 Niagara 实例中呈现。
 bool isReplacementReady(const FSelectionTile& tile, const ACesium3DTileset& Tileset, const UCesiumGaussianSplatSubsystem* pSplats)
 {
+  // 主动裁剪的瓦块不需要等待替代资源呈现。
+  if (!Tileset.ShouldRenderTile(tile))
+  {
+    return true;
+  }
   if (tile.getState() != Cesium3DTilesSelection::TileLoadState::Done)
   {
     return false;
@@ -2441,11 +2461,21 @@ void ACesium3DTileset::showTilesToRender(
        &BodyInstance = this->BodyInstance,
        CreatePhysicsMeshes = CreatePhysicsMeshes,
        LimitCollisionUpdate = LimitCollisionUpdate,
+       this,
        DrawTileInfo = DrawTileInfo
        ](
 #pragma endregion
           const Cesium3DTilesSelection::Tile::ConstPointer& pTile,
           UCesiumGltfComponent* pGltf) {
+#pragma region das
+        // 显示过滤只影响当前瓦块，避免按父块中心剪掉整支子树。
+        if (!this->ShouldRenderTile(*pTile))
+        {
+          pGltf->SetVisibility(false, true);
+          pGltf->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+          return;
+        }
+#pragma endregion
         applyActorCollisionSettings(BodyInstance, pGltf);
 
         if (pGltf->GetAttachParent() == nullptr) {
@@ -2507,16 +2537,23 @@ void ACesium3DTileset::showTilesToRender(
 
 #pragma region das
 // 仍承担临时覆盖的旧瓦块保持完全可见，其余瓦块按原过渡进度淡入淡出。
-static void updateTileFades(const auto& tiles, bool fadingIn, const TSet<const FSelectionTile*>& keepVisible) {
+static void updateTileFades(const auto& tiles, bool fadingIn, const TSet<const FSelectionTile*>& keepVisible, const ACesium3DTileset& Tileset) {
 #pragma endregion
   forEachRenderableTile(
       tiles,
 #pragma region das
-      [fadingIn, &keepVisible](
+      [fadingIn, &keepVisible, &Tileset](
 #pragma endregion
           const Cesium3DTilesSelection::Tile::ConstPointer& pTile,
           UCesiumGltfComponent* pGltf) {
 #pragma region das
+        // 淡出中的瓦块也立即应用距离裁剪。
+        if (!Tileset.ShouldRenderTile(*pTile))
+        {
+          pGltf->SetVisibility(false, true);
+          pGltf->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+          return;
+        }
         if (!fadingIn && keepVisible.Contains(pTile.get()))
         {
           pGltf->UpdateFade(1.0f, true);
@@ -2574,7 +2611,12 @@ uint64 ACesium3DTileset::GetGaussianSplatContentGeneration() const
 bool ACesium3DTileset::ShouldSubmitGaussianSplatTile(const Cesium3DTilesSelection::Tile& Tile) const
 {
   // 提交队列与替代资源检查共用同一套瓦块距离过滤。
-  return FDasUtilsTilesDistanceCull::ShouldSubmitGaussianSplatTile(Tile, this->maTilesetViews);
+  return this->ShouldRenderTile(Tile) && FDasUtilsTilesDistanceCull::ShouldSubmitGaussianSplatTile(Tile, this->maTilesetViews);
+}
+
+bool ACesium3DTileset::ShouldRenderTile(const Cesium3DTilesSelection::Tile& Tile) const
+{
+  return true;
 }
 #pragma endregion
 
@@ -2612,6 +2654,12 @@ void ACesium3DTileset::Tick(float DeltaTime) {
   }
 
   if (!this->_pTileset) {
+#pragma region das
+    // A deferred first load is expected; keep the assertion for real failures.
+    if (!this->ShouldLoadTileset()) {
+      return;
+    }
+#pragma endregion
     LoadTileset();
 
     // In the unlikely event that we _still_ don't have a tileset, stop here so
@@ -2784,8 +2832,8 @@ void ACesium3DTileset::Tick(float DeltaTime) {
     TRACE_CPUPROFILER_EVENT_SCOPE(Cesium::UpdateTileFades)
 #pragma region das
     // 淡出时同样保留临时覆盖，避免替代资源就绪前出现空洞。
-    updateTileFades(pResult->tilesToRenderThisFrame, true, keepVisible);
-    updateTileFades(pResult->tilesFadingOut, false, keepVisible);
+    updateTileFades(pResult->tilesToRenderThisFrame, true, keepVisible, *this);
+    updateTileFades(pResult->tilesFadingOut, false, keepVisible, *this);
 #pragma endregion
   }
 

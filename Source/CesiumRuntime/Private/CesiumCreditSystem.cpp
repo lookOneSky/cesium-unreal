@@ -242,6 +242,8 @@ void ACesiumCreditSystem::BeginDestroy() {
 void ACesiumCreditSystem::updateCreditsViewport(bool recreateWidget) {
 #pragma region Das
   return;
+  // 专用服务器不编译已禁用的署名 UI，避免不可达代码错误。
+#if !UE_SERVER
 #pragma endregion
 
   if (IsRunningDedicatedServer())
@@ -280,6 +282,9 @@ void ACesiumCreditSystem::updateCreditsViewport(bool recreateWidget) {
 
   // Add credits to a game viewport
   CreditsWidget->AddToViewport();
+#pragma region das
+#endif
+#pragma endregion
 }
 
 void ACesiumCreditSystem::removeCreditsFromViewports() {

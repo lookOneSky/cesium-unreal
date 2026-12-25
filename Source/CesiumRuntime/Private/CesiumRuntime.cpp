@@ -13,7 +13,7 @@
 
 #pragma region das
 #include "DasGaussian/CesiumGaussianSplatDepthRenderer.h"
-#include "DasGameModeBase.h"
+#include "DasGameStateBase.h"
 #include "DasSceneDepthViewExtension.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
@@ -80,18 +80,15 @@ void FCesiumRuntimeModule::StartupModule() {
       PluginShaderDir);
 
 #pragma region das
-  // 每个 GameMode 持有自己的扩展，模块仅监听其初始化。
-  moGameModeInitializedHandle = FGameModeEvents::OnGameModeInitializedEvent().AddRaw(this, &FCesiumRuntimeModule::HandleGameModeInitialized);
+  // 监听各游戏世界的 GameState，客户端也能接入本地拾取扩展。
+  moPostWorldInitializationHandle = FWorldDelegates::OnPostWorldInitialization.AddRaw(this, &FCesiumRuntimeModule::HandleWorldInitialized);
   if (GEngine)
   {
     // 模块重新加载时补接入已经存在的游戏世界。
     for (const FWorldContext& rWorldContext : GEngine->GetWorldContexts())
     {
       UWorld* pWorld = rWorldContext.World();
-      if (pWorld && pWorld->IsGameWorld())
-      {
-        HandleGameModeInitialized(pWorld->GetAuthGameMode());
-      }
+      RegisterWorldGameState(pWorld);
     }
   }
 #pragma endregion
@@ -100,8 +97,16 @@ void FCesiumRuntimeModule::StartupModule() {
 void FCesiumRuntimeModule::ShutdownModule()
 {
 #pragma region das
-  FGameModeEvents::OnGameModeInitializedEvent().Remove(moGameModeInitializedHandle);
-  moGameModeInitializedHandle.Reset();
+  FWorldDelegates::OnPostWorldInitialization.Remove(moPostWorldInitializationHandle);
+  moPostWorldInitializationHandle.Reset();
+  for (const TPair<TWeakObjectPtr<UWorld>, FDelegateHandle>& rWorldHandle : mmapGameStateSetHandles)
+  {
+    if (UWorld* pWorld = rWorldHandle.Key.Get())
+    {
+      pWorld->GameStateSetEvent.Remove(rWorldHandle.Value);
+    }
+  }
+  mmapGameStateSetHandles.Reset();
   // 清除各扩展的函数指针，并等待排队渲染完成后再卸载模块。
   for (const TWeakPtr<FDasSceneDepthViewExtension, ESPMode::ThreadSafe>& pWeakExtension : maPickingDepthExtensions)
   {
@@ -117,15 +122,38 @@ void FCesiumRuntimeModule::ShutdownModule()
 }
 
 #pragma region das
-void FCesiumRuntimeModule::HandleGameModeInitialized(AGameModeBase* pGameMode)
+void FCesiumRuntimeModule::HandleWorldInitialized(UWorld* pWorld, const UWorld::InitializationValues sInitializationValues)
 {
-  ADasGameModeBase* pDasGameMode = Cast<ADasGameModeBase>(pGameMode);
-  if (!IsValid(pDasGameMode) || pDasGameMode->IsTemplate())
+  RegisterWorldGameState(pWorld);
+}
+
+void FCesiumRuntimeModule::RegisterWorldGameState(UWorld* pWorld)
+{
+  if (!IsValid(pWorld) || !pWorld->IsGameWorld())
   {
     return;
   }
 
-  TSharedPtr<FDasSceneDepthViewExtension, ESPMode::ThreadSafe> pExtension = pDasGameMode->GetSceneDepthViewExtension();
+  const TWeakObjectPtr<UWorld> pWeakWorld(pWorld);
+  if (mmapGameStateSetHandles.Contains(pWeakWorld))
+  {
+    return;
+  }
+
+  // 先订阅再补接已有状态，兼容客户端晚到的复制和模块重新加载。
+  mmapGameStateSetHandles.Add(pWeakWorld, pWorld->GameStateSetEvent.AddRaw(this, &FCesiumRuntimeModule::HandleGameStateSet));
+  HandleGameStateSet(pWorld->GetGameState());
+}
+
+void FCesiumRuntimeModule::HandleGameStateSet(AGameStateBase* pGameState)
+{
+  ADasGameStateBase* pDasGameState = Cast<ADasGameStateBase>(pGameState);
+  if (!IsValid(pDasGameState) || pDasGameState->IsTemplate() || pDasGameState->GetNetMode() == NM_DedicatedServer)
+  {
+    return;
+  }
+
+  TSharedPtr<FDasSceneDepthViewExtension, ESPMode::ThreadSafe> pExtension = pDasGameState->GetSceneDepthViewExtension();
   if (pExtension.IsValid())
   {
     pExtension->SetPickingDepthPassCallback(&AddCesiumGaussianPickingDepthPass_RenderThread);

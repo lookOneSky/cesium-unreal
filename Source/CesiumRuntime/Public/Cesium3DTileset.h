@@ -1305,6 +1305,9 @@ public:
   // 使用最近一次遍历的视图进行 CPU 距离过滤，返回 false 时跳过高斯瓦块提交。
   bool ShouldSubmitGaussianSplatTile(const Cesium3DTilesSelection::Tile& Tile) const;
 
+  // 允许派生瓦块集过滤当前瓦块显示，同时保留对子树的遍历。
+  virtual bool ShouldRenderTile(const Cesium3DTilesSelection::Tile& Tile) const;
+
   // 获取相机，保留派生类的相机收集逻辑。
   std::vector<FCesiumCamera> CollectCameras();
 
@@ -1364,6 +1367,8 @@ protected:
 #pragma region Das
 protected:
   virtual void DestroyTileset();
+  // Allow derived tilesets to wait for configuration before the first load.
+  virtual bool ShouldLoadTileset() const;
 #pragma endregion
 
 private:

@@ -3,6 +3,9 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#pragma region das
+#include "Engine/World.h"
+#pragma endregion
 #include "Modules/ModuleManager.h"
 #include <memory>
 
@@ -10,7 +13,7 @@ class ACesium3DTileset;
 class UCesiumRasterOverlay;
 
 #pragma region das
-class AGameModeBase;
+class AGameStateBase;
 class FDasSceneDepthViewExtension;
 #pragma endregion
 
@@ -30,10 +33,14 @@ public:
 
 #pragma region das
 private:
-  // 从初始化后的 GameMode 取得扩展并接入高斯拾取。
-  void HandleGameModeInitialized(AGameModeBase* pGameMode);
+  // 为新游戏世界订阅 GameState 设置事件，兼容服务器和客户端。
+  void HandleWorldInitialized(UWorld* pWorld, const UWorld::InitializationValues sInitializationValues);
+  void RegisterWorldGameState(UWorld* pWorld);
+  // 从 GameState 取得扩展并接入高斯拾取。
+  void HandleGameStateSet(AGameStateBase* pGameState);
 
-  FDelegateHandle moGameModeInitializedHandle; // GameMode 初始化事件句柄。
+  FDelegateHandle moPostWorldInitializationHandle; // 世界初始化事件句柄。
+  TMap<TWeakObjectPtr<UWorld>, FDelegateHandle> mmapGameStateSetHandles; // 各游戏世界的 GameState 事件句柄。
   TArray<TWeakPtr<FDasSceneDepthViewExtension, ESPMode::ThreadSafe>> maPickingDepthExtensions; // 卸载时清除各世界的回调。
 #pragma endregion
 };
