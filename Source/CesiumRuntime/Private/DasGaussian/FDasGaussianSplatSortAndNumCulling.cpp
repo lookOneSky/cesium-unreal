@@ -28,6 +28,12 @@ static TAutoConsoleVariable<int32> CVarGaussianSplatDebugSelection(
     TEXT("Asynchronously verify and log the selected count at most once per 60 render frames."),
     ECVF_RenderThreadSafe);
 
+static TAutoConsoleVariable<int32> CVarGaussianSplatCompactDistanceSort(
+    TEXT("Cesium.GaussianSplat.CompactDistanceSort"),
+    0,
+    TEXT("Use four radix passes over the high 16 bits of squared distance for Gaussian selection. 0 uses all 32 bits; 1 uses approximate distance ordering."),
+    ECVF_RenderThreadSafe);
+
 // 引擎 radix 排序内部切换 SRV/UAV，返回时恢复为此 Pass 声明的状态。
 BEGIN_SHADER_PARAMETER_STRUCT(FCesiumGaussianSplatSortPassParameters, )
   RDG_BUFFER_ACCESS(Keys0, ERHIAccess::UAVCompute)
@@ -178,6 +184,9 @@ TSharedPtr<FCesiumGaussianSplatSelection, ESPMode::ThreadSafe> FDasGaussianSplat
   // 不限量或预算覆盖全部原始点时，只压紧候选列表。
   if (nMaxSelectedCount < nSplatCount)
   {
+    const bool bCompactDistanceSort = CVarGaussianSplatCompactDistanceSort.GetValueOnRenderThread() != 0;
+    // 高位保留距离顺序和无效键的位置，同一桶沿用输入顺序。
+    const uint32 nDistanceSortKeyMask = bCompactDistanceSort ? 0xffff0000u : MAX_uint32;
     auto* pSortParameters = sGraphBuilder.AllocParameters<FCesiumGaussianSplatSortPassParameters>();
     pSortParameters->Keys0 = aKeys[0];
     pSortParameters->Keys1 = aKeys[1];
@@ -187,9 +196,9 @@ TSharedPtr<FCesiumGaussianSplatSelection, ESPMode::ThreadSafe> FDasGaussianSplat
     const auto pKeys1 = aKeyBuffers[1];
     const auto pValues0 = aValueBuffers[0];
     const auto pValues1 = aValueBuffers[1];
-    sGraphBuilder.AddPass(RDG_EVENT_NAME("CesiumSplatDistanceSort Count=%d", iSplatCount), pSortParameters,
+    sGraphBuilder.AddPass(RDG_EVENT_NAME("CesiumSplatDistanceSort Count=%d Bits=%d", iSplatCount, bCompactDistanceSort ? 16 : 32), pSortParameters,
         ERDGPassFlags::Compute | ERDGPassFlags::NeverParallel,
-        [pSortParameters, pKeys0, pKeys1, pValues0, pValues1, iSplatCount, eFeatureLevel](FRHICommandListImmediate& RHICmdList)
+        [pSortParameters, pKeys0, pKeys1, pValues0, pValues1, iSplatCount, eFeatureLevel, nDistanceSortKeyMask](FRHICommandListImmediate& RHICmdList)
         {
           pSortParameters->Keys0->MarkResourceAsUsed();
           pSortParameters->Keys1->MarkResourceAsUsed();
@@ -210,8 +219,8 @@ TSharedPtr<FCesiumGaussianSplatSelection, ESPMode::ThreadSafe> FDasGaussianSplat
           RHICmdList.Transition({
               FRHITransitionInfo(pKeys0->GetRHI(), ERHIAccess::UAVCompute, ERHIAccess::SRVCompute),
               FRHITransitionInfo(pValues0->GetRHI(), ERHIAccess::UAVCompute, ERHIAccess::SRVCompute)});
-          // 按完整浮点距离键排序，八轮后结果回到 buffer 0。
-          const int32 iResultBuffer = SortGPUBuffers(RHICmdList, sBuffers, 0, MAX_uint32, iSplatCount, eFeatureLevel);
+          // 四轮和八轮都在偶数轮结束，结果回到 buffer 0。
+          const int32 iResultBuffer = SortGPUBuffers(RHICmdList, sBuffers, 0, nDistanceSortKeyMask, iSplatCount, eFeatureLevel);
           check(iResultBuffer == 0);
           RHICmdList.Transition({
               FRHITransitionInfo(pKeys0->GetRHI(), ERHIAccess::SRVCompute, ERHIAccess::UAVCompute),
